@@ -18,10 +18,12 @@ import {
 import {
   FAVORITE_SATURATION_THRESHOLD,
   buildPracticeList,
+  capacityLoad,
   favoriteSaturation,
   hashSeed,
   rowsByIds,
   toCandidates,
+  type PracticeOrder,
 } from '../lib/practice-plan';
 import {
   DAILY_TARGET_MAX,
@@ -165,6 +167,16 @@ export default function Practice() {
     favoriteSaturation(rows().map((row) => ({ ...row, favorite: isFavorite(row) }))),
   );
 
+  /**
+   * Lo que exigen los intervalos configurados, frente al objetivo: la cifra que
+   * el cociente escondido ya no tapa (#66). Se mide sobre las filas cargadas y
+   * las preferencias vivas, no sobre la lista congelada: es una propiedad del
+   * repertorio, no de la lista de hoy.
+   */
+  const capacity = createMemo(() =>
+    capacityLoad(toCandidates(rows()), prefs().overdueBase, prefs().dailyTarget),
+  );
+
   const generatedLabel = createMemo(() =>
     new Date(planAt()).toLocaleString('en-GB', {
       weekday: 'long',
@@ -185,14 +197,16 @@ export default function Practice() {
    */
   const buildPlan = (
     source: readonly RepertoireRow[],
-    dailyTarget: number,
+    currentPrefs: PracticePrefs,
     excludeIds: ReadonlySet<string>,
     createdAt: number,
   ): PracticePlan => {
     const built = buildPracticeList(toCandidates(source), {
       seed: hashSeed(session.session()?.user.id ?? '', String(createdAt)),
       nowMs: createdAt,
-      dailyTarget,
+      dailyTarget: currentPrefs.dailyTarget,
+      base: currentPrefs.overdueBase,
+      order: currentPrefs.order,
       recentIds: excludeIds,
     });
     const ids = rowsByIds(
@@ -239,7 +253,7 @@ export default function Practice() {
       if (!current) {
         const fresh = buildPlan(
           loaded,
-          storedPrefs.dailyTarget,
+          storedPrefs,
           previousIds(storage(), dateKey()),
           nowMs,
         );
@@ -284,6 +298,17 @@ export default function Practice() {
     tryPersist(() => writePrefs(storage(), updated));
   };
 
+  /**
+   * El orden de la **próxima** lista. Como el objetivo diario, no toca la lista
+   * viva: la lista es inmutable y solo «New list» la sustituye.
+   */
+  const setOrder = (next: PracticeOrder) => {
+    if (next === prefs().order) return;
+    const updated: PracticePrefs = { ...prefs(), order: next };
+    setPrefs(updated);
+    tryPersist(() => writePrefs(storage(), updated));
+  };
+
   // ── revocar la lista ──────────────────────────────────────────────
 
   const disarmNewList = () => {
@@ -318,7 +343,7 @@ export default function Practice() {
       ...previousIds(storage(), todayKeyFor(createdAt)),
       ...(current?.ids ?? []),
     ]);
-    const fresh = buildPlan(rows(), prefs().dailyTarget, exclude, createdAt);
+    const fresh = buildPlan(rows(), prefs(), exclude, createdAt);
 
     persistPlan(fresh);
     setPlan(fresh);
@@ -482,6 +507,17 @@ export default function Practice() {
         </div>
 
         <div class="head-tools practice-tools">
+          <label class="practice-order">
+            <span>Order</span>
+            <select
+              value={prefs().order}
+              title="Decides the order of the next list"
+              onChange={(event) => setOrder(event.currentTarget.value as PracticeOrder)}
+            >
+              <option value="urgency">Oldest first</option>
+              <option value="shuffled">Shuffled</option>
+            </select>
+          </label>
           <div class="practice-target" role="group" aria-label="Daily target for the next list">
             <button
               type="button"
@@ -546,8 +582,18 @@ export default function Practice() {
         {/* La cifra viene congelada con la lista: no se recalcula al marcar. */}
         <Show when={overflow() > 0}>
           <p class="practice-overflow">
-            {overflow() + listIds().length} overdue, {listIds().length} in the list — the rest stays
-            for tomorrow.
+            {overflow() + listIds().length} past their interval, {listIds().length} in the list — the
+            rest stays for tomorrow.
+          </p>
+        </Show>
+
+        {/* Lo que piden los intervalos frente a lo que cabe en el día (#66). */}
+        <Show when={capacity().overCapacity}>
+          <p class="practice-capacity">
+            At these intervals, {capacity().size} tunes need about{' '}
+            <b>{Math.round(capacity().requiredPerDay)} a day</b>; your target is{' '}
+            {capacity().dailyTarget}. Raise the base days in <b>Overdue settings</b> on the home page,
+            or accept that the queue never empties.
           </p>
         </Show>
 

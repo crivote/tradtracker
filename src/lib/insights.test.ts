@@ -84,17 +84,15 @@ function practicedRow(id: string, status: TuneStatus, nowMs: number, days: numbe
 }
 
 /**
- * Rellena hasta 100 tunes de mantenimiento para que la escala de la vara sea 1
- * (`base × tamaño / 100`). Sin relleno, los tests de umbrales —con dos o cuatro
- * filas— dejan el intervalo en el mínimo de un día y no prueban lo que dicen.
- * El relleno no lleva marcas ni ensayos: cuenta para el tamaño, nunca para el
- * censo juzgado.
+ * Relleno para llevar la base a 100 tunes.
+ *
+ * **Desde #66 es la identidad**: el intervalo ya no se escala por el tamaño, así
+ * que una prueba con dos filas mide lo mismo que con cien. Se conserva la
+ * llamada —y no se reescriben nueve sitios por estética— pero no añade nada, y
+ * el relleno ya no puede colarse en el censo juzgado.
  */
 function atScaleOne(rows: RepertoireRow[]): RepertoireRow[] {
-  const filler = Array.from({ length: Math.max(0, 100 - rows.length) }, (_, index) =>
-    practicedRow(`escala-${index}`, 'mastered', NOW, 0),
-  );
-  return [...rows, ...filler];
+  return rows;
 }
 
 function mark(repertoireId: string, day: string, practicedAt: string): InsightMark {
@@ -120,12 +118,14 @@ const NOW = at(2026, 11, 14); // sábado 14 de noviembre de 2026, mediodía loca
 
 describe('TARGET_DAYS_BY_BAND', () => {
   it('fija el ritmo de repaso de cada peldaño', () => {
+    // Días absolutos (#66): el taller se cae en dos días y los cuatro escalones
+    // de mantenimiento usan la misma base que el panel y la lista.
     expect(TARGET_DAYS_BY_BAND).toEqual({
       learning: 2,
-      shaky: 4,
-      playing_along: 7,
-      solo_ready: 14,
-      mastered: 30,
+      shaky: 14,
+      playing_along: 21,
+      solo_ready: 30,
+      mastered: 60,
     });
   });
 });
@@ -234,7 +234,7 @@ describe('overdueHistogram', () => {
 
   it('calcula los porcentajes sobre las que tienen día, y el de vencidas sobre las mismas', () => {
     const rows = [
-      practicedRow('vieja', 'shaky', NOW, 5), // 5 > 1: vencida con esta escala
+      practicedRow('vieja', 'shaky', NOW, DEFAULT_OVERDUE_BASE.shaky + 1), // pasada: vencida
       practicedRow('fresca', 'shaky', NOW, 1),
       row({ id: 'sin-registro' }),
       row({ id: 'sin-registro-2' }),
@@ -244,10 +244,10 @@ describe('overdueHistogram', () => {
 
     expect(histogram.universe).toBe(4);
     expect(histogram.sinRegistro).toBe(2);
-    // «4–7» tiene una de las **dos con registro** —no del universo de cuatro—:
+    // «15–30» tiene una de las **dos con registro** —no del universo de cuatro—:
     // `sin registro` ya no se pinta en la gráfica (#65) y su denominador no
     // puede ser un total que el lector no ve.
-    expect(histogram.buckets.find((bucket) => bucket.key === '4-7')?.pct).toBe(50);
+    expect(histogram.buckets.find((bucket) => bucket.key === '15-30')?.pct).toBe(50);
     // Vencidas: una de las dos que tienen día (no del universo entero).
     expect(histogram.overdue).toBe(1);
     expect(histogram.overduePct).toBe(50);
@@ -288,26 +288,27 @@ describe('overdueHistogram', () => {
     expect(histogram.intervals.shaky).toBe(DEFAULT_OVERDUE_BASE.shaky);
   });
 
-  it('pondera el intervalo por el tamaño: con 200 tunes, el doble de días', () => {
+  it('el intervalo no cambia con el tamaño del repertorio (#66)', () => {
     const rows = Array.from({ length: 200 }, (_, index) =>
       practicedRow(`fila-${index}`, 'shaky', NOW, 0),
     );
 
     const histogram = overdueHistogram(rows, NOW);
 
-    expect(histogram.intervals.shaky).toBe(DEFAULT_OVERDUE_BASE.shaky * 2);
-    // Una fila con 5 días no está vencida cuando la base son 8 días.
+    // 200 tunes o 2, el `shaky` aguanta los mismos días.
+    expect(histogram.intervals.shaky).toBe(DEFAULT_OVERDUE_BASE.shaky);
+    // La frontera va en el día base: 14 no está vencida, 15 sí.
     expect(
-      overdueHistogram(
-        [...rows.slice(1), practicedRow('cinco-dias', 'shaky', NOW, 5)],
-        NOW,
-      ).overdue,
+      overdueHistogram([...rows.slice(1), practicedRow('justo', 'shaky', NOW, 14)], NOW).overdue,
     ).toBe(0);
+    expect(
+      overdueHistogram([...rows.slice(1), practicedRow('pasada', 'shaky', NOW, 15)], NOW).overdue,
+    ).toBe(1);
   });
 
   it('learning no entra en el repertorio: va aparte y no mueve el universo', () => {
     const rows = [
-      practicedRow('vieja', 'shaky', NOW, 5), // 5 > 4: vencida con escala 1
+      practicedRow('vieja', 'shaky', NOW, DEFAULT_OVERDUE_BASE.shaky + 1), // pasada: vencida
       practicedRow('fresca', 'shaky', NOW, 1),
       row({ id: 'sin-registro' }),
       row({ id: 'sin-registro-2' }),
@@ -318,8 +319,6 @@ describe('overdueHistogram', () => {
 
     const histogram = overdueHistogram(rows, NOW);
 
-    // Cuatro filas de shaky + 92 de relleno no: aquí el tamaño es 4, así que el
-    // intervalo de shaky se queda en el mínimo de un día.
     expect(histogram.universe).toBe(4);
     expect(histogram.sinRegistro).toBe(2);
     expect(histogram.overdue).toBe(1);
@@ -381,29 +380,29 @@ describe('overdueTrend (#65)', () => {
   });
 
   it('cuenta vencidas con el peldaño de cada día y la antigüedad de ese día', () => {
-    // `a` es un ensayo del 1 de noviembre: el 4 lleva 3 días.
-    // Peldaño `shaky` desde el 1 → umbral 4 días: el 4 aún no, el 6 sí.
-    const events = [statusEvent('a', 'shaky', '2026-11-01T09:00:00+00:00')];
-    const marks = [mark('a', dayKey(NOW_TREND, 13), '2026-11-01T10:00:00+00:00')];
-    const rows = [practicedRow('a', 'shaky', NOW_TREND, 13)];
+    // `a` se ensayó el 20 de octubre: el 3 de noviembre lleva 14 días, justo el
+    // intervalo de `shaky`; el 4 lleva 15 y ya está vencida.
+    const events = [statusEvent('a', 'shaky', '2026-10-20T09:00:00+00:00')];
+    const marks = [mark('a', dayKey(NOW_TREND, 25), '2026-10-20T10:00:00+00:00')];
+    const rows = [practicedRow('a', 'shaky', NOW_TREND, 25)];
 
     const trend = overdueTrend(atScaleOne(rows), marks, events, NOW_TREND, 15);
     const byDay = Object.fromEntries(trend.points.map((point) => [point.key, point]));
 
-    expect(byDay['2026-11-04']).toMatchObject({ overdue: 0, judged: 1 });
-    expect(byDay['2026-11-06']).toMatchObject({ overdue: 1, judged: 1 });
+    expect(byDay['2026-11-03']).toMatchObject({ overdue: 0, judged: 1 });
+    expect(byDay['2026-11-04']).toMatchObject({ overdue: 1, judged: 1 });
     expect(byDay[dayKey(NOW_TREND)]).toMatchObject({ overdue: 1, judged: 1 });
   });
 
   it('una bajada de peldaño cambia el umbral el mismo día del evento', () => {
-    // Ensayo el 1 de noviembre y peldaño `solo_ready` (14 días) hasta el 8, que
-    // baja a `shaky` (4 días): el 7 no está vencida (6 días), el 8 sí.
+    // Ensayo el 20 de octubre y peldaño `solo_ready` (30 días) hasta el 8, que
+    // baja a `shaky` (14 días): el 7 no está vencida (18 días), el 8 sí (19).
     const events = [
-      statusEvent('a', 'solo_ready', '2026-11-01T09:00:00+00:00'),
+      statusEvent('a', 'solo_ready', '2026-10-20T09:00:00+00:00'),
       statusEvent('a', 'shaky', '2026-11-08T09:00:00+00:00', 'solo_ready', 'ui'),
     ];
-    const marks = [mark('a', dayKey(NOW_TREND, 13), '2026-11-01T10:00:00+00:00')];
-    const rows = [practicedRow('a', 'shaky', NOW_TREND, 13)];
+    const marks = [mark('a', dayKey(NOW_TREND, 25), '2026-10-20T10:00:00+00:00')];
+    const rows = [practicedRow('a', 'shaky', NOW_TREND, 25)];
 
     const trend = overdueTrend(atScaleOne(rows), marks, events, NOW_TREND, 10);
     const byDay = Object.fromEntries(trend.points.map((point) => [point.key, point]));
@@ -435,27 +434,34 @@ describe('overdueTrend (#65)', () => {
 });
 
 describe('overdueDelta', () => {
-  /** Tres filas en rotación con foto de hoy y foto del domingo anterior. */
+  /**
+   * Tres filas en rotación con foto de hoy y foto del domingo anterior.
+   *
+   * Días contados con la vara en vigor (#66): `playing_along` 21, `shaky` 14.
+   * Hoy vence solo `b`; el domingo 8 vencían `b` y `c` — `c` se reensayó después,
+   * que es justo lo que el delta tiene que distinguir de una mejora del censo.
+   */
   function scenario() {
     const rows = [
-      practicedRow('a', 'playing_along', NOW, 4),
-      practicedRow('b', 'playing_along', NOW, 15),
-      practicedRow('c', 'shaky', NOW, 1),
+      practicedRow('a', 'playing_along', NOW, 12), // 2 nov
+      practicedRow('b', 'playing_along', NOW, 30), // 15 oct
+      practicedRow('c', 'shaky', NOW, 2), // 12 nov
       row({ id: 'backlog', status: 'to_learn', last_practiced_day: dayKey(NOW, 40) }),
       row({ id: 'aparcada', status: 'mastered', shelved: true, last_practiced_day: dayKey(NOW, 40) }),
     ];
     const events = [
-      statusEvent('a', 'playing_along', '2026-11-01T10:00:00+00:00'),
-      statusEvent('b', 'playing_along', '2026-11-01T10:05:00+00:00'),
-      statusEvent('c', 'shaky', '2026-11-01T10:10:00+00:00'),
+      statusEvent('a', 'playing_along', '2026-10-01T10:00:00+00:00'),
+      statusEvent('b', 'playing_along', '2026-10-01T10:05:00+00:00'),
+      statusEvent('c', 'shaky', '2026-10-01T10:10:00+00:00'),
     ];
     const marks = [
-      // a: 6 días al domingo 8 → dentro de sus 7, no vencida entonces.
+      // a: 6 días al domingo 8 y 12 hoy → dentro de sus 21 en las dos fotos.
       mark('a', '2026-11-02', '2026-11-02T10:00:00+00:00'),
-      // b: 14 días al domingo → vencida entonces y ahora.
-      mark('b', '2026-10-25', '2026-10-25T10:00:00+00:00'),
-      // c: 19 días al domingo → vencida entonces; hoy lleva 1 día.
+      // b: 24 días al domingo y 30 hoy → vencida entonces y ahora.
+      mark('b', '2026-10-15', '2026-10-15T10:00:00+00:00'),
+      // c: 19 días al domingo → vencida entonces; reensayada el 12, hoy lleva 2.
       mark('c', '2026-10-20', '2026-10-20T10:00:00+00:00'),
+      mark('c', '2026-11-12', '2026-11-12T10:00:00+00:00'),
     ];
     return { rows, events, marks };
   }
@@ -497,15 +503,15 @@ describe('overdueDelta', () => {
   });
 
   it('no usa el peldaño de hoy para la foto de la semana pasada', () => {
-    const rows = [practicedRow('a', 'solo_ready', NOW, 8)];
+    const rows = [practicedRow('a', 'solo_ready', NOW, 25)]; // ensayo del 20 oct
     const events = [statusEvent('a', 'shaky', '2026-11-01T10:00:00+00:00')];
-    const marks = [mark('a', '2026-11-03', '2026-11-03T10:00:00+00:00')];
+    const marks = [mark('a', '2026-10-20', '2026-10-20T10:00:00+00:00')];
 
     const delta = overdueDelta(atScaleOne(rows), marks, events, NOW);
 
-    // Hoy, solo_ready y 8 días: dentro de 14 → no vencida.
+    // Hoy, solo_ready y 25 días: dentro de 30 → no vencida.
     expect(delta.currentPct).toBe(0);
-    // El domingo 8 estaba en `shaky` (4 días) y llevaba 5: vencida.
+    // El domingo 8 estaba en `shaky` (14 días) y llevaba 19: vencida.
     expect(delta.previousPct).toBe(100);
     expect(delta.deltaPp).toBe(-100);
   });
@@ -629,7 +635,7 @@ describe('compositionByWeek', () => {
 describe('revisits', () => {
   it('mide el hueco en horas entre pasadas consecutivas y saca la mediana', () => {
     const rows = [
-      row({ id: 'p', status: 'playing_along' }), // objetivo 7 días = 168 h
+      row({ id: 'p', status: 'playing_along' }), // objetivo 21 días = 504 h
       row({ id: 'q', status: 'learning' }), // objetivo 2 días = 48 h
       row({ id: 'backlog', status: 'to_learn' }),
     ];
@@ -653,18 +659,18 @@ describe('revisits', () => {
     expect(summary.pairs).toBe(5);
     // Huecos [12, 96, 120, 72, 24] → mediana 72.
     expect(summary.medianHours).toBe(72);
-    // Por ratio: 12 h sobre 168 → 0,07 (demasiado pronto); 96 y 120 sobre 168 y
-    // 24 sobre 48 caen en banda; 72 sobre 48 → 1,5 (tarde). Los tres suman pairs.
-    expect(summary.tooSoon).toBe(1);
-    expect(summary.inBand).toBe(3);
+    // Por ratio: los tres de `p` (12, 96 y 120 sobre 504) son «demasiado
+    // pronto»; 24 sobre 48 cae justo en banda y 72 sobre 48 → 1,5 (tarde).
+    expect(summary.tooSoon).toBe(3);
+    expect(summary.inBand).toBe(1);
     expect(summary.late).toBe(1);
     expect(countsByKey(summary.buckets)).toEqual({
-      'under-0.5': 1, // 12 h sobre 168 → 0,07
-      '0.5-1': 3, // 96 h (0,57), 120 h (0,71) y 24 h sobre 48 (0,5)
+      'under-0.5': 3, // 12 h (0,02), 96 h (0,19) y 120 h (0,24) sobre 504
+      '0.5-1': 1, // 24 h sobre 48 → 0,5
       '1-2': 1, // 72 h sobre 48 → 1,5
       '2+': 0,
     });
-    expect(summary.buckets.map((bucket) => bucket.pct)).toEqual([20, 60, 20, 0]);
+    expect(summary.buckets.map((bucket) => bucket.pct)).toEqual([60, 20, 20, 0]);
   });
 
   it('sin dos pasadas de la misma tune no hay pares ni mediana', () => {
@@ -688,13 +694,13 @@ describe('revisits', () => {
   });
 
   it('un hueco exactamente igual al objetivo cuenta en banda, no tarde', () => {
-    // `shaky` tiene objetivo de 4 días: 96 h exactas. Es la única frontera que
+    // `shaky` tiene objetivo de 14 días: 336 h exactas. Es la única frontera que
     // separa «cumplido» de «se pasó», y sin este caso el corte podría moverse a
     // cualquiera de los dos lados sin que la suite se enterara.
     const rows = [row({ id: 'exacto', status: 'shaky' })];
     const marks = [
       mark('exacto', '2026-11-01', '2026-11-01T08:00:00Z'),
-      mark('exacto', '2026-11-05', '2026-11-05T08:00:00Z'),
+      mark('exacto', '2026-11-15', '2026-11-15T08:00:00Z'),
     ];
 
     const summary = revisits(marks, rows);

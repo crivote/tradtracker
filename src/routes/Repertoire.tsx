@@ -16,6 +16,7 @@ import {
   type RepertoireRow,
 } from '../lib/repertoire';
 import { createRepertoireStore } from '../lib/repertoire-store';
+import { capacityLoad, toCandidates } from '../lib/practice-plan';
 import { preloadCatalogue } from '../lib/catalogue-db';
 import {
   overdueDelta,
@@ -245,9 +246,9 @@ export default function Repertoire() {
    */
   const insightsNow = createMemo(() => store.now());
   /**
-   * La vara del panel, configurable: días base por peldaño **sobre 100 tunes**.
-   * El intervalo real se pondera por el tamaño del repertorio de mantenimiento,
-   * así que crecer no convierte el panel en una lista de morosos.
+   * La vara del panel, configurable: **días base por peldaño**, absolutos. Desde
+   * #66 no se ponderan por el tamaño: el intervalo mide la memoria y la
+   * capacidad se dice aparte (ver `draftLoad`), en vez de estirar los plazos.
    */
   const [prefs, setPrefs] = createSignal<PracticePrefs>(readPrefs(localStorage));
   const overdueBase = () => prefs().overdueBase;
@@ -287,14 +288,17 @@ export default function Repertoire() {
   };
 
   /**
-   * El intervalo que resultaría con lo que hay en el formulario: días base ×
-   * tamaño / 100. Se enseña al lado del campo para que el número que se teclea
-   * no sea abstracto.
+   * Lo que pedirían los números del formulario: toques al día que exigen, frente
+   * al objetivo de la lista. Se enseña mientras se edita para que el número no
+   * sea abstracto — y para que se vea que bajarlos tiene un precio.
    */
-  const effectiveDays = (band: MaintenanceStatus): string => {
-    const days = (draft()[band] * shareTotal()) / 100;
-    return (Math.round(Math.max(1, days) * 10) / 10).toString();
-  };
+  const draftLoad = createMemo(() =>
+    capacityLoad(
+      toCandidates(store.rows()),
+      normalizeOverdueBase(draft()),
+      Math.max(1, prefs().dailyTarget),
+    ),
+  );
 
   onMount(() => {
     void store.load();
@@ -344,9 +348,8 @@ export default function Repertoire() {
             <Show when={settingsOpen()}>
               <form class="insight-settings" onSubmit={saveSettings}>
                 <p class="insight-settings__lead">
-                  Days a tune may sit untouched <b>per 100 tunes</b> of repertoire. The panel
-                  scales each one by the size of your repertoire — {shareTotal()} tunes today —
-                  so growing the collection does not turn the panel red.
+                  Days a tune may sit untouched, <b>per level</b>. These are absolute intervals: the
+                  panel and the practice list use the same numbers.
                 </p>
                 <div class="insight-settings__grid">
                   <For each={MAINTENANCE_BANDS}>
@@ -363,11 +366,19 @@ export default function Repertoire() {
                             setDraft({ ...draft(), [band]: Number(event.currentTarget.value) })
                           }
                         />
-                        <small>= {effectiveDays(band)} days</small>
                       </label>
                     )}
                   </For>
                 </div>
+                <p class="insight-settings__lead">
+                  With these numbers, {draftLoad().size} tunes need about{' '}
+                  <b>{Math.round(draftLoad().requiredPerDay)} a day</b>; the list target is{' '}
+                  {draftLoad().dailyTarget}.
+                  <Show when={draftLoad().overCapacity}>
+                    {' '}
+                    The queue will not empty at that pace — raise the days or the target.
+                  </Show>
+                </p>
                 <div class="insight-settings__actions">
                   <button type="submit">Save</button>
                   <button type="button" onClick={() => setDraft({ ...DEFAULT_OVERDUE_BASE })}>

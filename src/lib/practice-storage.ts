@@ -15,6 +15,7 @@ import {
   normalizeOverdueBase,
   type MaintenanceStatus,
 } from './overdue';
+import type { PracticeOrder } from './practice-plan';
 
 export type PracticeInstrument = 'fiddle' | 'whistle' | 'accordion' | 'banjo';
 
@@ -33,12 +34,19 @@ export interface PracticePrefs {
    */
   learningSlots: number;
   /**
-   * La vara del panel de la home: **días base por peldaño sobre 100 tunes**.
-   * El intervalo aplicado es `base × (tamaño del repertorio / 100)`, así que un
-   * repertorio que crece no condena el panel a dos tercios vencidos. Solo los
-   * cuatro escalones de mantenimiento: `learning` y el backlog no entran.
+   * La vara: **días base por peldaño**, absolutos. Desde #66 se aplican tal
+   * cual —sin el cociente `base × tamaño / 100` de 2026-11-21—, porque el
+   * intervalo mide la memoria y la capacidad va aparte (`capacityLoad`). Solo
+   * los cuatro escalones de mantenimiento: `learning` y el backlog no entran.
    */
   overdueBase: Record<MaintenanceStatus, number>;
+  /**
+   * Cómo se ordena la lista del día (#66). `urgency` es el orden por urgencia
+   * con jitter; `shuffled` recupera el muestreo ponderado de antes, por si el
+   * orden estricto se vuelve predecible. No vive en la base: es preferencia de
+   * este navegador, como el instrumento o el objetivo.
+   */
+  order: PracticeOrder;
 }
 
 export const DEFAULT_PREFS: PracticePrefs = {
@@ -46,6 +54,7 @@ export const DEFAULT_PREFS: PracticePrefs = {
   dailyTarget: 8,
   learningSlots: 6,
   overdueBase: { ...DEFAULT_OVERDUE_BASE },
+  order: 'urgency',
 };
 
 export const DAILY_TARGET_MIN = 1;
@@ -167,6 +176,11 @@ function normalizeLearningSlots(value: unknown): number {
   return normalizeCount(value, DEFAULT_PREFS.learningSlots, LEARNING_SLOTS_MIN, LEARNING_SLOTS_MAX);
 }
 
+/** Orden de la lista (#66): solo los dos valores conocidos; el resto cae al de defecto. */
+function normalizeOrder(value: unknown): PracticeOrder {
+  return value === 'shuffled' ? 'shuffled' : DEFAULT_PREFS.order;
+}
+
 /**
  * `overflow` válido: entero no negativo. Ausente, negativo, no finito o de otro
  * tipo cae a `0`; un decimal se redondea. Nunca lanza.
@@ -183,6 +197,7 @@ function normalizePrefs(raw: unknown): PracticePrefs {
     dailyTarget: normalizeDailyTarget(raw.dailyTarget),
     learningSlots: normalizeLearningSlots(raw.learningSlots),
     overdueBase: normalizeOverdueBase(raw.overdueBase),
+    order: normalizeOrder(raw.order),
   };
 }
 

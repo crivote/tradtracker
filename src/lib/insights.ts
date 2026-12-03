@@ -221,15 +221,14 @@ export function maintenanceSize(rows: readonly RepertoireRow[]): number {
   return count;
 }
 
-/** La vara de un peldaño: sus días base y el tamaño de la base que la escala. */
+/** La vara de un peldaño: sus días base. Ya no se escala por el tamaño (#66). */
 interface OverdueScale {
   base: Record<MaintenanceStatus, number>;
-  size: number;
 }
 
-/** Vencida = pasarse del intervalo ponderado del peldaño, no llegar justo. */
+/** Vencida = pasarse del intervalo del peldaño, no llegar justo. */
 function isOverdue(band: MaintenanceStatus, days: number, scale: OverdueScale): boolean {
-  return days > intervalDays(scale.base, band, scale.size);
+  return days > intervalDays(scale.base, band);
 }
 
 /** Un texto que es un peldaño, o `null`. Los eventos llegan como `string`. */
@@ -436,7 +435,7 @@ export function overdueHistogram(
 ): OverdueHistogram {
   const universe = rows.filter(isMaintenanceRow);
   const size = universe.length;
-  const scale: OverdueScale = { base, size };
+  const scale: OverdueScale = { base };
   const counts = OVERDUE_RANGES.map(() => 0);
   const records: BandRecord[] = [];
   let sinRegistro = 0;
@@ -489,10 +488,10 @@ export function overdueHistogram(
     overduePct: round1(percentOf(overdue, practiced)),
     aside,
     intervals: {
-      shaky: intervalDays(base, 'shaky', size),
-      playing_along: intervalDays(base, 'playing_along', size),
-      solo_ready: intervalDays(base, 'solo_ready', size),
-      mastered: intervalDays(base, 'mastered', size),
+      shaky: intervalDays(base, 'shaky'),
+      playing_along: intervalDays(base, 'playing_along'),
+      solo_ready: intervalDays(base, 'solo_ready'),
+      mastered: intervalDays(base, 'mastered'),
     },
   };
 }
@@ -573,10 +572,10 @@ export function overdueTrend(
   if (startKey > todayKey) return { points: [], since: null, windowDays };
 
   const rotation = rows.filter(isMaintenanceRow);
-  // La vara se pondera con el tamaño **de hoy** y se aplica a todos los días:
-  // una línea con una escala distinta por día no se puede comparar consigo
-  // misma. El peldaño y la antigüedad sí son los de cada día.
-  const scale: OverdueScale = { base, size: rotation.length };
+  // La vara es la del peldaño, igual para todos los días: una línea con una
+  // escala distinta por día no se puede comparar consigo misma. El peldaño y la
+  // antigüedad sí son los de cada día.
+  const scale: OverdueScale = { base };
 
   // Días de ensayo por tune, ascendentes: se avanza un puntero por tune según
   // avanza el calendario, sin recorrer la lista entera en cada día.
@@ -683,9 +682,9 @@ export function overdueDelta(
   const previousSunday = shiftDayKey(weekStartKey(nowMs), -1);
   const boundary = dayBoundaryAfter(previousSunday);
   const statusThen = statusMapAt(events, boundary);
-  // Misma vara en las dos fotos: el tamaño de la base de hoy, aplicado también
-  // al domingo, o el delta mediría dos escalas distintas.
-  const scale: OverdueScale = { base, size: maintenanceSize(rows) };
+  // Misma vara en las dos fotos: los días base valen igual para el domingo y
+  // para hoy, o el delta mediría dos escalas distintas.
+  const scale: OverdueScale = { base };
 
   // Último ensayo de cada tune hasta ese domingo (el domingo entra).
   const lastMark = new Map<string, string>();

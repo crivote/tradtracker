@@ -1,10 +1,11 @@
 import { parseLocalDay } from './format';
-import { isLadderStatus, type LadderStatus, type RepertoireRow } from './repertoire-model';
+import { MAINTENANCE_BANDS, type MaintenanceStatus } from './overdue';
+import type { RepertoireRow } from './repertoire-model';
 
 export interface PracticeCandidate {
   id: string;
-  /** Solo peldaños: el backlog nunca llega aquí (#50). */
-  status: LadderStatus;
+  /** Solo peldaños de mantenimiento: el taller (`learning`), el backlog y las aparcadas no rotan aquí (#66). */
+  status: MaintenanceStatus;
   addedAt: string;                 // ISO: un instante
   lastPracticedDay: string | null; // `YYYY-MM-DD` local, o null si nunca se ensayó
   rhythm: string | null;           // p. ej. 'Reel', 'Jig'
@@ -24,65 +25,64 @@ function lastTouchMs(candidate: PracticeCandidate): number {
   return Date.parse(candidate.addedAt);
 }
 
-export interface UrgencyTargets {
-  byStatus: Record<LadderStatus, number>;
-  activeCount: number;
-  dailyTarget: number;
+/** Días transcurridos desde el último toque (o el alta), con el día local. */
+function daysSinceTouch(candidate: PracticeCandidate, nowMs: number): number {
+  return Math.max(0, (nowMs - lastTouchMs(candidate)) / 86_400_000);
 }
 
 /**
- * Factor de urgencia por peldaño (#46, cima en #50). El intervalo objetivo es
- * `factor × (activas / objetivo)`: **a menor factor, más a menudo**.
+ * A partir de qué urgencia una tune entra por la regla dura.
  *
- * `to_learn` no está aquí porque no es un peldaño: es el backlog, y una pieza
- * que no se ha empezado no puede estar vencida (#50). Tenía 0,5 —heredado del
- * `nueva` de la spec v0.2— y eso lo convertía en lo más urgente del repertorio.
- *
- * `shaky` va interpolado entre `learning` y `playing_along`: lo que se cae por
- * fragmentos pide máquina más a menudo que lo que ya se sigue sin problema, y
- * menos que lo que aún no se pasa entero. `mastered` es la que menos: se toca
- * para mantener el lustre, no para sostenerla.
+ * **1, no 2** (#66): vencida es *pasarse del intervalo*, que es exactamente lo
+ * que mide el panel de la home con los mismos días base. Antes el generador
+ * esperaba al doble del intervalo mientras la home ya la contaba como vencida,
+ * y las dos cifras se leían como una contradicción. Un umbral más alto solo
+ * tiene sentido cuando el intervalo se estira con el tamaño, que ya no ocurre.
  */
-export const PRACTICE_FACTORS: Record<LadderStatus, number> = {
-  learning: 1,
-  shaky: 1.5,
-  playing_along: 2,
-  solo_ready: 4,
-  mastered: 6,
-};
+export const OVERDUE_AT = 1;
 
 /**
  * Peldaños que sirven para un hueco de descanso. `shaky` **no** entra (#46): una
- * tune con fragmentos que no salen no es descanso, es trabajo — y su urgencia ya
- * la sube el factor 1,5. `mastered` sí: es el descanso por excelencia (#50).
+ * tune con fragmentos que no salen no es descanso, es trabajo. `mastered` sí:
+ * es el descanso por excelencia (#50).
  */
-export const KNOWN_STATUSES: readonly LadderStatus[] = [
+export const KNOWN_STATUSES: readonly MaintenanceStatus[] = [
   'playing_along',
   'solo_ready',
   'mastered',
 ];
 
-export function computeTargets(activeCount: number, dailyTarget: number): UrgencyTargets {
-  const byStatus = {} as Record<LadderStatus, number>;
-  const ratio = activeCount / dailyTarget;
-  
-  (Object.keys(PRACTICE_FACTORS) as LadderStatus[]).forEach(status => {
-    byStatus[status] = PRACTICE_FACTORS[status] * ratio;
-  });
+/**
+ * Cómo se compone y se ordena la lista.
+ *
+ * - `urgency`: el orden manda. Las plazas de trabajo van de más a menos urgente,
+ *   con un jitter determinista de ±10 % que evita que dos listas seguidas sean
+ *   idénticas sin romper el orden. Es el modo por defecto (#66).
+ * - `shuffled`: el relleno es un muestreo ponderado por urgencia
+ *   (Efraimidis–Spirakis), como antes de #66. Se conserva como opción por si el
+ *   orden estricto se vuelve predecible; el bloque de vencidas sigue ordenado.
+ */
+export type PracticeOrder = 'urgency' | 'shuffled';
 
-  return { byStatus, activeCount, dailyTarget };
-}
+/** Cuánto se mueve la clave de orden en el modo `urgency` (±10 %). */
+const JITTER = 0.1;
 
+/**
+ * Urgencia de una tune: días sin tocarla ÷ su intervalo.
+ *
+ * El intervalo es **absoluto por peldaño** (`base`), no `factor × (activas ÷
+ * objetivo)`: el cociente metía la capacidad dentro de la memoria, y con 370
+ * tunes el intervalo se iba a 47–283 días, así que nada llegaba nunca a vencido
+ * y la lista se volvía un sorteo (#66).
+ */
 export function urgencyOf(
   candidate: PracticeCandidate,
-  targets: UrgencyTargets,
+  base: Record<MaintenanceStatus, number>,
   nowMs: number,
   recentIds?: ReadonlySet<string>,
 ): number {
-  const days = Math.max(0, (nowMs - lastTouchMs(candidate)) / 86_400_000);
-  
-  const T = targets.byStatus[candidate.status];
-  let urgency = days / T;
+  const interval = Math.max(1, base[candidate.status]);
+  let urgency = daysSinceTouch(candidate, nowMs) / interval;
 
   if (recentIds?.has(candidate.id)) {
     urgency *= 0.5;
@@ -98,9 +98,12 @@ export interface BuildOptions {
   seed: number;
   nowMs: number;
   dailyTarget: number;
+  /** Días base por peldaño: el intervalo que hay que cumplir. */
+  base: Record<MaintenanceStatus, number>;
   recentIds?: ReadonlySet<string>;
   maxConsecutiveRhythm?: number;  // default 3
   knownThreshold?: number;        // default 8
+  order?: PracticeOrder;          // default 'urgency'
 }
 
 export type PracticeReason = 'overdue' | 'rest' | 'fill';
@@ -113,7 +116,49 @@ export interface PracticeEntry {
 
 export interface PracticeList {
   entries: PracticeEntry[];
-  overflow: number;               // vencidas que no cupieron; 0 si no desborda
+  overflow: number;               // vencidas que no cupieron; 0 si desborda
+}
+
+/**
+ * Carga que exigen los intervalos configurados, frente a la capacidad declarada.
+ *
+ * Es la pieza que sustituye al cociente escondido (#66): el intervalo ya no se
+ * estira para que la lista quepa, así que la app puede decir en voz alta cuántos
+ * toques al día harían falta. Si `requiredPerDay` supera el objetivo, el
+ * repertorio no cabe en el tiempo que hay — y eso es una decisión del dueño
+ * (subir los días base, ampliar el objetivo o recortar repertorio), no un
+ * detalle de la fórmula.
+ */
+export interface CapacityLoad {
+  size: number;
+  requiredPerDay: number;
+  dailyTarget: number;
+  overCapacity: boolean;
+}
+
+export function capacityLoad(
+  candidates: readonly PracticeCandidate[],
+  base: Record<MaintenanceStatus, number>,
+  dailyTarget: number,
+): CapacityLoad {
+  const perBand: Partial<Record<MaintenanceStatus, number>> = {};
+  for (const candidate of candidates) {
+    perBand[candidate.status] = (perBand[candidate.status] ?? 0) + 1;
+  }
+
+  let required = 0;
+  for (const band of MAINTENANCE_BANDS) {
+    const count = perBand[band] ?? 0;
+    if (count === 0) continue;
+    required += count / Math.max(1, base[band]);
+  }
+
+  return {
+    size: candidates.length,
+    requiredPerDay: required,
+    dailyTarget,
+    overCapacity: required > dailyTarget,
+  };
 }
 
 /** Comparación por code unit: NO localeCompare (depende de la ICU y rompe el determinismo
@@ -141,6 +186,28 @@ export function mulberry32(seed: number): () => number {
   };
 }
 
+/**
+ * ¿Se puede añadir este ritmo sin encadenar `maxConsecutive` iguales?
+ *
+ * Se evalúa contra lo ya elegido; si todos los que quedan comparten el ritmo, se
+ * permite (mejor una racha que una lista corta).
+ */
+function rhythmFits(
+  entries: readonly PracticeEntry[],
+  candidate: PracticeCandidate,
+  remaining: readonly PracticeCandidate[],
+  maxConsecutive: number,
+): boolean {
+  const rhythm = candidate.rhythm?.toLowerCase();
+  if (!rhythm || entries.length < maxConsecutive) return true;
+
+  const last = entries.slice(-maxConsecutive).map((entry) => entry.candidate.rhythm?.toLowerCase());
+  if (last.length < maxConsecutive) return true;
+  if (!last.every((value) => value === rhythm)) return true;
+
+  return !remaining.some((other) => other.id !== candidate.id && other.rhythm?.toLowerCase() !== rhythm);
+}
+
 export function buildPracticeList(
   candidates: readonly PracticeCandidate[],
   opts: BuildOptions,
@@ -149,50 +216,67 @@ export function buildPracticeList(
     seed,
     nowMs,
     dailyTarget,
+    base,
     recentIds,
     maxConsecutiveRhythm = 3,
     knownThreshold = 8,
+    order = 'urgency',
   } = opts;
 
   // 1. Determinismo: Sort by ID
   const sortedCandidates = [...candidates].sort((a, b) => byCodeUnit(a.id, b.id));
   const rng = mulberry32(seed);
 
-  // Targets
-  const activeCount = sortedCandidates.length;
-  const targets = computeTargets(activeCount, dailyTarget);
+  // Urgencias y clave de orden. El jitter se sortea **una vez por candidato y en
+  // orden de id**, para que el resultado no dependa del orden de entrada.
+  const candidatesWithUrgency = sortedCandidates.map(c => {
+    const urgency = urgencyOf(c, base, nowMs, recentIds);
+    return {
+      candidate: c,
+      urgency,
+      key: urgency * (1 - JITTER + 2 * JITTER * rng()),
+    };
+  });
 
-  // Urgencies
-  const candidatesWithUrgency = sortedCandidates.map(c => ({
-    candidate: c,
-    urgency: urgencyOf(c, targets, nowMs, recentIds),
-  }));
-
-  // 2. Overdue candidates (urgency >= 2)
+  // 2. Vencidas: pasado el intervalo, por urgencia descendente.
   const overdue = candidatesWithUrgency
-    .filter(item => item.urgency >= 2)
+    .filter(item => item.urgency > OVERDUE_AT)
     .sort((a, b) => {
       if (b.urgency !== a.urgency) return b.urgency - a.urgency;
       if (a.candidate.favorite !== b.candidate.favorite) return a.candidate.favorite ? -1 : 1;
       return byCodeUnit(a.candidate.id, b.candidate.id);
     });
 
-  if (overdue.length > dailyTarget) {
-    return {
-      entries: overdue.slice(0, dailyTarget).map(item => ({
-        candidate: item.candidate,
-        urgency: item.urgency,
-        reason: 'overdue',
-      })),
-      overflow: overdue.length - dailyTarget,
+  // 3. Si las vencidas no caben, la lista es el cupo de las más urgentes y el
+  //    resto espera. No se cuela nada de relleno: con buena parte del repertorio
+  //    fuera de plazo, un hueco de descanso sería una tomadura de pelo.
+  if (overdue.length >= dailyTarget) {
+    const entries: PracticeEntry[] = [];
+    const chosenIds = new Set<string>();
+    const remainingOverdue = overdue.map(item => item.candidate);
+
+    const addOverdue = (allowSameRhythm: boolean) => {
+      for (const item of overdue) {
+        if (entries.length >= dailyTarget) return;
+        if (chosenIds.has(item.candidate.id)) continue;
+        if (!allowSameRhythm && !rhythmFits(entries, item.candidate, remainingOverdue, maxConsecutiveRhythm)) continue;
+        entries.push({ candidate: item.candidate, urgency: item.urgency, reason: 'overdue' });
+        chosenIds.add(item.candidate.id);
+      }
     };
+
+    addOverdue(false);
+    // La diversificación no puede dejar huecos: si no llegó al cupo, se rellena
+    // aceptando la racha que sea.
+    if (entries.length < dailyTarget) addOverdue(true);
+
+    return { entries, overflow: overdue.length - entries.length };
   }
 
-  // 3. Regular build
+  // 4. Construcción normal: vencidas primero, luego relleno con descansos.
   const entries: PracticeEntry[] = [];
   const chosenIds = new Set<string>();
-  
-  // Put all overdue first
+
   for (const item of overdue) {
     entries.push({
       candidate: item.candidate,
@@ -202,28 +286,12 @@ export function buildPracticeList(
     chosenIds.add(item.candidate.id);
   }
 
-  // Helper to check diversification
-  const canAddRhythm = (rhythm: string | null) => {
-    if (rhythm === null) return true;
-    if (entries.length < maxConsecutiveRhythm) return true;
-      
-    const lastRhythms = entries.slice(-maxConsecutiveRhythm).map(e => e.candidate.rhythm?.toLowerCase());
-    if (lastRhythms.length < maxConsecutiveRhythm) return true;
-      
-    const allSame = lastRhythms.every(r => r === rhythm.toLowerCase());
-      
-    if (!allSame) return true;
-      
-    // If all remaining candidates have the same rhythm, it's allowed
-    const remaining = sortedCandidates.filter(c => !chosenIds.has(c.id));
-    const othersExist = remaining.some(c => c.rhythm?.toLowerCase() !== rhythm.toLowerCase());
-    return !othersExist;
-  };
+  const remainingCandidates = () => sortedCandidates.filter(c => !chosenIds.has(c.id));
 
   // Fill up to dailyTarget
   while (entries.length < dailyTarget) {
     const pos = entries.length + 1;
-    
+
     // Check if this is a 'rest' position
     let isRestPos = false;
     if (pos === 4) {
@@ -236,22 +304,24 @@ export function buildPracticeList(
     }
 
     if (isRestPos) {
-      // Try to find a 'rest' candidate
+      // El descanso se ordena **por días sin tocar**, no por favorita: una
+      // favorita de hoy no puede adelantar a una de veinte días. El corazón solo
+      // desempata (#66).
       const knownCandidates = sortedCandidates
         .filter(c => KNOWN_STATUSES.includes(c.status) && !chosenIds.has(c.id))
         .sort((a, b) => {
-          if (a.favorite !== b.favorite) return a.favorite ? -1 : 1;
-          const aDays = (nowMs - lastTouchMs(a)) / 86_400_000;
-          const bDays = (nowMs - lastTouchMs(b)) / 86_400_000;
+          const aDays = daysSinceTouch(a, nowMs);
+          const bDays = daysSinceTouch(b, nowMs);
           if (bDays !== aDays) return bDays - aDays;
+          if (a.favorite !== b.favorite) return a.favorite ? -1 : 1;
           return byCodeUnit(a.id, b.id);
         });
 
       if (knownCandidates.length > 0) {
-        // Find first one that satisfies diversification
-        const found = knownCandidates.find(c => canAddRhythm(c.rhythm));
+        const remaining = remainingCandidates();
+        const found = knownCandidates.find(c => rhythmFits(entries, c, remaining, maxConsecutiveRhythm));
         if (found) {
-          const urgency = urgencyOf(found, targets, nowMs, recentIds);
+          const urgency = urgencyOf(found, base, nowMs, recentIds);
           entries.push({ candidate: found, urgency, reason: 'rest' });
           chosenIds.add(found.id);
           continue;
@@ -259,44 +329,41 @@ export function buildPracticeList(
       }
     }
 
-    // Fill normally (Weighted sampling)
-    const pool = sortedCandidates
-      .filter(c => !chosenIds.has(c.id))
-      .map(c => ({
-        candidate: c,
-        urgency: urgencyOf(c, targets, nowMs, recentIds),
-      }));
-
+    const pool = candidatesWithUrgency.filter(item => !chosenIds.has(item.candidate.id));
     if (pool.length === 0) break;
 
-    // Efraimidis-Spirakis: score = u^(1/w)
-    const scoredPool = pool.map(item => ({
-      ...item,
-      score: Math.pow(rng(), 1 / Math.max(1e-6, item.urgency)),
-    }));
+    const remaining = remainingCandidates();
+    const fits = pool.filter(item => rhythmFits(entries, item.candidate, remaining, maxConsecutiveRhythm));
+    // La diversificación no puede vaciar la lista: si nadie encaja, manda el
+    // orden del modo elegido.
+    const candidatesPool = fits.length > 0 ? fits : pool;
 
-    // Sort by score descending
-    scoredPool.sort((a, b) => b.score - a.score);
+    let found: { candidate: PracticeCandidate; urgency: number } | undefined;
 
-    // Find first that satisfies diversification
-    const found = scoredPool.find(item => canAddRhythm(item.candidate.rhythm));
-    
-    if (found) {
-      entries.push({
-        candidate: found.candidate,
-        urgency: found.urgency,
-        reason: 'fill',
-      });
-      chosenIds.add(found.candidate.id);
+    if (order === 'shuffled') {
+      // Muestreo ponderado por urgencia (Efraimidis–Spirakis): variabilidad a
+      // cambio de orden. Es el comportamiento anterior a #66, conservado como
+      // opción.
+      const scored = candidatesPool
+        .map(item => ({ ...item, score: Math.pow(rng(), 1 / Math.max(1e-6, item.urgency)) }))
+        .sort((a, b) => b.score - a.score);
+      found = scored[0];
     } else {
-      break;
+      const ordered = [...candidatesPool].sort((a, b) => b.key - a.key || b.urgency - a.urgency);
+      found = ordered[0];
     }
+
+    if (!found) break;
+
+    entries.push({
+      candidate: found.candidate,
+      urgency: found.urgency,
+      reason: 'fill',
+    });
+    chosenIds.add(found.candidate.id);
   }
 
-  return {
-    entries,
-    overflow: 0,
-  };
+  return { entries, overflow: 0 };
 }
 
 /* ────────────────────────────────────────────────────────────────
@@ -308,9 +375,13 @@ export function buildPracticeList(
  * Las filas del repertorio que entran en rotación, como candidatas del
  * generador.
  *
- * Dos reglas que no son obvias:
+ * Tres reglas que no son obvias:
  *   · Las **aparcadas quedan fuera**: el cajón no es rotación. Si entraran, la
  *     lista del día propondría justo lo que el usuario ha apartado.
+ *   · **`learning` queda fuera** (#66): es el taller, otro proceso, con su tope
+ *     en `/learning`. Una tune a medio aprender no compite por los huecos de
+ *     mantener vivo el repertorio — y su antigüedad, que puede ser de semanas,
+ *     la colocaba la primera todos los días.
  *   · El ritmo es el **mostrado** (`custom_rhythm || tune.rhythm`), no el del
  *     catálogo: el generador diversifica por lo que el usuario ve en la fila, y
  *     un ritmo corregido a mano debe cortar la racha igual.
@@ -323,12 +394,10 @@ export function toCandidates(rows: readonly RepertoireRow[]): PracticeCandidate[
   const candidates: PracticeCandidate[] = [];
   for (const row of rows) {
     if (row.shelved) continue;
-    // El backlog no es candidato: no se ha empezado, así que no se puede deber
-    // (#50). Es la regla que impide que 16 deseos viejos llenen la lista.
-    if (!isLadderStatus(row.status)) continue;
+    if (!(MAINTENANCE_BANDS as readonly string[]).includes(row.status)) continue;
     candidates.push({
       id: row.id,
-      status: row.status,
+      status: row.status as MaintenanceStatus,
       addedAt: row.added_at,
       lastPracticedDay: row.last_practiced_day,
       rhythm: row.custom_rhythm?.trim() || row.tune.rhythm || null,

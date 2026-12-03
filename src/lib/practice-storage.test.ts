@@ -53,12 +53,13 @@ describe('constantes del contrato', () => {
     expect(INSTRUMENTS).toEqual(['fiddle', 'whistle', 'accordion', 'banjo']);
   });
 
-  it('DEFAULT_PREFS es fiddle/8/6 y los rangos son 1..20', () => {
+  it('DEFAULT_PREFS es fiddle/8/6, orden por urgencia, y los rangos son 1..20', () => {
     expect(DEFAULT_PREFS).toEqual({
       instrument: 'fiddle',
       dailyTarget: 8,
       learningSlots: 6,
-      overdueBase: { shaky: 4, playing_along: 7, solo_ready: 14, mastered: 30 },
+      overdueBase: { shaky: 14, playing_along: 21, solo_ready: 30, mastered: 60 },
+      order: 'urgency',
     });
     expect(DAILY_TARGET_MIN).toBe(1);
     expect(DAILY_TARGET_MAX).toBe(20);

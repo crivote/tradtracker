@@ -90,13 +90,13 @@ function dayAgo(days: number): string {
  * Doce tunes en rotación, todas vencidas: la urgencia manda y el orden es
  * determinista (más días sin tocar primero), así que la lista se puede afirmar
  * fila a fila. El objetivo por defecto (8) deja 4 fuera y produce el aviso de
- * desbordamiento con la cifra del encargo: «12 overdue, 8 in the list».
+ * desbordamiento con la cifra del encargo: «12 past their interval, 8 in the list».
  */
 function row(index: number, overrides: Record<string, any> = {}) {
   const n = String(index).padStart(2, '0');
   return {
     id: `row-${n}`,
-    status: 'learning',
+    status: 'shaky',
     shelved: false,
     favorite: false,
     rating: null,
@@ -238,7 +238,7 @@ describe('lista del día (#36)', () => {
     // La lista es inmutable: sigue la de ocho, con su instante de generación.
     expect(idsInOrder()).toEqual(before);
     expect(readPlan(localStorage, Date.now())?.ids).toEqual(before);
-    expect(screenText()).toContain('12 overdue, 8 in the list');
+    expect(screenText()).toContain('12 past their interval, 8 in the list');
   });
 
   it('cada fila trae el disparador del dock y ninguna monta transporte propio', async () => {
@@ -343,13 +343,13 @@ describe('lista del día (#36)', () => {
     renderPractice();
     await waitForRows(8);
 
-    expect(screenText()).toContain('12 overdue, 8 in the list');
+    expect(screenText()).toContain('12 past their interval, 8 in the list');
 
     cleanup();
     renderPractice();
     await waitForRows(8);
 
-    expect(screenText()).toContain('12 overdue, 8 in the list');
+    expect(screenText()).toContain('12 past their interval, 8 in the list');
   });
 
   it('el corazón guarda el valor contrario al actual', async () => {
@@ -387,7 +387,7 @@ describe('lista del día (#36)', () => {
   it('tras subir el objetivo, «New list» genera la lista del tamaño nuevo', async () => {
     renderPractice();
     await waitForRows(8);
-    expect(screenText()).toContain('12 overdue, 8 in the list');
+    expect(screenText()).toContain('12 past their interval, 8 in the list');
 
     fireEvent.click(screen.getByRole('button', { name: 'Increase daily target' }));
     await waitFor(() => expect(readPrefs(localStorage).dailyTarget).toBe(9));
@@ -400,7 +400,7 @@ describe('lista del día (#36)', () => {
     await waitFor(() => expect(document.querySelectorAll('.practice-row')).toHaveLength(9));
     expect(readPlan(localStorage, Date.now())?.ids).toHaveLength(9);
     // Nueve de doce en la lista: tres se quedan fuera.
-    expect(screenText()).toContain('12 overdue, 9 in the list');
+    expect(screenText()).toContain('12 past their interval, 9 in the list');
   });
 
   it('una fila marcada no desaparece de la lista', async () => {

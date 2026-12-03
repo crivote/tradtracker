@@ -18,35 +18,41 @@ export const MAINTENANCE_BANDS = ['shaky', 'playing_along', 'solo_ready', 'maste
 export type MaintenanceStatus = (typeof MAINTENANCE_BANDS)[number];
 
 /**
- * Días base por peldaño **sobre 100 tunes de repertorio real**.
+ * Días base por peldaño: el intervalo **absoluto**, en días, que una tune de
+ * ese peldaño debería aguantar entre toques.
  *
- * El intervalo que se aplica no es este número: es `base × (tamaño / 100)`, con
- * el tamaño del repertorio de mantenimiento (los cuatro escalones, sin
- * aparcadas, sin backlog y sin `learning`). Con 100 tunes la base vale tal cual;
- * con 356, un `shaky` aguanta 4 × 3,56 = 14 días. Sin esa ponderación, un
- * repertorio que crece hace que «vencida» sea matemáticamente inevitable: con
- * 356 tunes y 8 al día el ciclo completo son 42 días, y un umbral fijo de 7
- * exigiría volver seis veces antes.
+ * **Cambio de vara (2026-12-03, #66).** Hasta hoy el intervalo se estiraba con
+ * el tamaño de la biblioteca (`base × tamaño / 100`, decisión de 2026-11-21)
+ * para que un repertorio grande no saliera con dos tercios vencidos. La medida
+ * decía que el remedio tapaba otra cosa: con 378 tunes activas y objetivo 8 el
+ * ciclo completo son 47 días, así que el intervalo se iba a 47–283 días, «vencida»
+ * empezaba a los 94–567 días y en todo el repertorio había **una** vencida. El
+ * generador de la lista se quedaba sin regla dura y ordenaba al azar, que es lo
+ * que el dueño notó.
+ *
+ * El intervalo es una propiedad de la memoria, no de la capacidad: si el
+ * repertorio no cabe en el tiempo disponible, la app lo dice con
+ * `capacityLoad` (toques al día que exigen estos días base) en vez de estirar
+ * los plazos hasta que nadie esté vencido. Los valores son del dueño y se editan
+ * en «Overdue settings».
  */
 export const DEFAULT_OVERDUE_BASE: Record<MaintenanceStatus, number> = {
-  shaky: 4,
-  playing_along: 7,
-  solo_ready: 14,
-  mastered: 30,
+  shaky: 14,
+  playing_along: 21,
+  solo_ready: 30,
+  mastered: 60,
 };
 
 /** Límites de un parámetro base en la pantalla de ajustes. */
 export const OVERDUE_BASE_MIN = 1;
 export const OVERDUE_BASE_MAX = 365;
 
-/** El intervalo en días de un peldaño para un repertorio de `size` tunes. */
+/** El intervalo en días de un peldaño. Ya no depende del tamaño del repertorio (#66). */
 export function intervalDays(
   base: Record<MaintenanceStatus, number>,
   band: MaintenanceStatus,
-  size: number,
 ): number {
-  const scaled = (base[band] * Math.max(0, size)) / 100;
-  return Math.max(1, scaled);
+  return Math.max(1, base[band]);
 }
 
 /** Copia normalizada de una base: números enteros y dentro de los límites. */

@@ -1,14 +1,15 @@
 import { describe, it, expect } from 'vitest';
-import type { LadderStatus, RepertoireRow } from './repertoire-model';
+import type { RepertoireRow } from './repertoire-model';
 import type { PracticeCandidate } from './practice-plan';
 import { todayKeyFor } from './practice-storage';
-import { 
-  computeTargets, 
-  urgencyOf, 
-  buildPracticeList, 
-  hashSeed, 
+import { DEFAULT_OVERDUE_BASE, MAINTENANCE_BANDS, intervalDays } from './overdue';
+import {
+  OVERDUE_AT,
+  urgencyOf,
+  buildPracticeList,
+  capacityLoad,
+  hashSeed,
   mulberry32,
-  PRACTICE_FACTORS,
   KNOWN_STATUSES,
   toCandidates,
   rowsByIds,
@@ -16,47 +17,56 @@ import {
   FAVORITE_SATURATION_THRESHOLD,
 } from './practice-plan';
 
+/**
+ * Días base de las pruebas: números redondos, sin el `× tamaño / 100` que se
+ * retiró en #66. Cada prueba que necesite otra vara pasa la suya.
+ */
+const BASE = { shaky: 10, playing_along: 20, solo_ready: 40, mastered: 80 };
+
 describe('Practice Plan Model', () => {
   const nowMs = new Date('2026-10-31T10:00:00Z').getTime();
+  /** Medianoche **local** del 31: los días salen enteros y las comparaciones cuadran. */
+  const midnight = new Date(2026, 9, 31).getTime();
+  /**
+   * Medianoche local de un día de **invierno**. Hace falta para las cuentas que
+   * exigen días exactos: del 21 al 31 de octubre cambia la hora y la diferencia
+   * es 10 días y 1 hora, que basta para cruzar un umbral.
+   */
+  const winterMidnight = new Date(2026, 11, 15).getTime();
   const tenDaysAgo = new Date(nowMs - 10 * 86_400_000).toISOString();
   /**
    * Día local (`YYYY-MM-DD`) de hace `days` días: el candidato lleva el día del
    * último ensayo, no el instante. Se compone con `todayKeyFor` —nunca con
    * `toISOString().slice(0, 10)`, que a las 23:00 locales ya es el día siguiente.
    */
-  const dayBefore = (days: number) => todayKeyFor(nowMs - days * 86_400_000);
+  const dayBefore = (days: number, from: number = nowMs) => todayKeyFor(from - days * 86_400_000);
   const tomorrow = dayBefore(-1);
 
-  describe('computeTargets', () => {
-    it('calculates targets correctly for 421/8', () => {
-      const targets = computeTargets(421, 8);
-      // T(peldaño) = factor * (421 / 8) = factor * 52.625
-      // learning: 1 * 52.625 · shaky: 1.5 · playing_along: 2 · solo_ready: 4
-      // mastered: 6 * 52.625 = 315.75
-      // El backlog (`to_learn`) NO tiene intervalo: no es un peldaño (#50).
-      expect(targets.byStatus.learning).toBeCloseTo(52.6, 1);
-      expect(targets.byStatus.shaky).toBeCloseTo(78.9, 1);
-      expect(targets.byStatus.playing_along).toBeCloseTo(105.3, 1);
-      expect(targets.byStatus.solo_ready).toBeCloseTo(210.5, 1);
-      expect(targets.byStatus.mastered).toBeCloseTo(315.75, 2);
-      expect(Object.keys(targets.byStatus)).not.toContain('to_learn');
-    });
+  const mk = (id: string, over: Partial<PracticeCandidate> = {}): PracticeCandidate => ({
+    id,
+    status: 'shaky',
+    addedAt: tenDaysAgo,
+    lastPracticedDay: dayBefore(1),
+    rhythm: 'Reel',
+    favorite: false,
+    ...over,
   });
 
-  describe('factores por peldaño (#46, cima en #50)', () => {
-    it('mastered es la que menos se toca, y el backlog no tiene factor', () => {
-      expect(PRACTICE_FACTORS.mastered).toBeGreaterThan(PRACTICE_FACTORS.solo_ready);
-      expect(Object.keys(PRACTICE_FACTORS)).not.toContain('to_learn');
-      expect(Object.keys(PRACTICE_FACTORS)).toHaveLength(5);
+  describe('intervalos por peldaño (#66)', () => {
+    it('la vara son los cuatro peldaños de mantenimiento; el taller no tiene intervalo', () => {
+      expect(Object.keys(DEFAULT_OVERDUE_BASE).sort()).toEqual([...MAINTENANCE_BANDS].sort());
+      expect(Object.keys(DEFAULT_OVERDUE_BASE)).not.toContain('learning');
+      expect(Object.keys(DEFAULT_OVERDUE_BASE)).not.toContain('to_learn');
     });
 
-    it('el descanso admite mastered y nunca el backlog', () => {
-      expect(KNOWN_STATUSES).toContain('mastered');
-      expect(KNOWN_STATUSES).not.toContain('to_learn');
+    it('el intervalo es el día base tal cual: ya no se escala por el tamaño', () => {
+      // Con 4 y con 4000 tunes, un `shaky` aguanta los mismos 14 días (#66).
+      expect(intervalDays(DEFAULT_OVERDUE_BASE, 'shaky')).toBe(DEFAULT_OVERDUE_BASE.shaky);
+      expect(intervalDays(DEFAULT_OVERDUE_BASE, 'shaky')).toBe(14);
+      expect(intervalDays({ ...DEFAULT_OVERDUE_BASE, mastered: 0 }, 'mastered')).toBe(1);
     });
 
     it('a igual antigüedad, mastered es menos urgente que cualquier peldaño de abajo', () => {
-      const targets = computeTargets(50, 8);
       const base = {
         id: 'x',
         addedAt: new Date(nowMs - 40 * 86_400_000).toISOString(),
@@ -64,59 +74,43 @@ describe('Practice Plan Model', () => {
         rhythm: 'Reel',
         favorite: false,
       };
-      const mastered = urgencyOf({ ...base, status: 'mastered' }, targets, nowMs);
-      for (const status of ['learning', 'shaky', 'playing_along', 'solo_ready'] as const) {
-        expect(mastered).toBeLessThan(urgencyOf({ ...base, status }, targets, nowMs));
+      const mastered = urgencyOf({ ...base, status: 'mastered' }, BASE, nowMs);
+      for (const status of ['shaky', 'playing_along', 'solo_ready'] as const) {
+        expect(mastered).toBeLessThan(urgencyOf({ ...base, status }, BASE, nowMs));
       }
     });
   });
 
   describe('urgencyOf', () => {
-    const targets = computeTargets(421, 8);
-
-    it('handles learning candidate never practiced (10 days ago)', () => {
-      const candidate = {
-        id: '1',
-        status: 'learning' as const,
-        addedAt: tenDaysAgo,
-        lastPracticedDay: null,
-        rhythm: 'Reel',
-        favorite: false,
-      };
-      const urgency = urgencyOf(candidate, targets, nowMs);
-      expect(urgency).toBeCloseTo(10 / targets.byStatus.learning, 5);
+    it('cuenta desde el alta cuando la tune no se ha ensayado nunca', () => {
+      const candidate = mk('1', { lastPracticedDay: null, addedAt: tenDaysAgo });
+      const urgency = urgencyOf(candidate, BASE, nowMs);
+      expect(urgency).toBeCloseTo(10 / BASE.shaky, 5);
       expect(urgency).not.toBe(Infinity);
       expect(urgency).not.toBeNaN();
     });
 
-    it('applies 1.4x bonus for favorites', () => {
-      const c1 = { id: '1', status: 'learning' as const, addedAt: tenDaysAgo, lastPracticedDay: null, rhythm: 'Reel', favorite: false };
+    it('aplica ×1,4 a las favoritas', () => {
+      const c1 = mk('1', { lastPracticedDay: null });
       const c2 = { ...c1, id: '2', favorite: true };
-      const u1 = urgencyOf(c1, targets, nowMs);
-      const u2 = urgencyOf(c2, targets, nowMs);
-      expect(u2).toBeCloseTo(u1 * 1.4, 5);
+      expect(urgencyOf(c2, BASE, nowMs)).toBeCloseTo(urgencyOf(c1, BASE, nowMs) * 1.4, 5);
     });
 
-    it('respects hierarchy: solo_ready favorite does not exceed learning normal if time is same', () => {
-      // learning: T=52.6, days=10 -> u=10/52.6 = 0.19
-      // solo_ready: T=210.5, days=10, fav=true -> u=(10/210.5)*1.4 = 0.066
-      const cLearning = { id: '1', status: 'learning' as const, addedAt: tenDaysAgo, lastPracticedDay: null, rhythm: 'Reel', favorite: false };
-      const cSolo = { id: '2', status: 'solo_ready' as const, addedAt: tenDaysAgo, lastPracticedDay: null, rhythm: 'Reel', favorite: true };
-      
-      expect(urgencyOf(cLearning, targets, nowMs)).toBeGreaterThan(urgencyOf(cSolo, targets, nowMs));
+    it('aplica ×0,5 a lo que salió en la lista anterior', () => {
+      const candidate = mk('1', { lastPracticedDay: null });
+      const normal = urgencyOf(candidate, BASE, nowMs);
+      const recent = urgencyOf(candidate, BASE, nowMs, new Set(['1']));
+      expect(recent).toBeCloseTo(normal * 0.5, 5);
     });
 
-    it('applies 0.5x penalty for recentIds', () => {
-      const candidate = { id: '1', status: 'learning' as const, addedAt: tenDaysAgo, lastPracticedDay: null, rhythm: 'Reel', favorite: false };
-      const uNormal = urgencyOf(candidate, targets, nowMs);
-      const uRecent = urgencyOf(candidate, targets, nowMs, new Set(['1']));
-      expect(uRecent).toBeCloseTo(uNormal * 0.5, 5);
+    it('los días nunca son negativos si el día del ensayo está en el futuro', () => {
+      expect(urgencyOf(mk('1', { lastPracticedDay: tomorrow }), BASE, nowMs)).toBe(0);
     });
 
-    it('clamps days to 0 if the last practiced day is in the future', () => {
-      const candidate = { id: '1', status: 'learning' as const, addedAt: tenDaysAgo, lastPracticedDay: tomorrow, rhythm: 'Reel', favorite: false };
-      const urgency = urgencyOf(candidate, targets, nowMs);
-      expect(urgency).toBe(0);
+    it('una tune de veinte días adelanta a una de cinco del mismo peldaño', () => {
+      const old = mk('old', { lastPracticedDay: dayBefore(20) });
+      const fresh = mk('fresh', { lastPracticedDay: dayBefore(5) });
+      expect(urgencyOf(old, BASE, nowMs)).toBeGreaterThan(urgencyOf(fresh, BASE, nowMs));
     });
 
     it('cuenta los días desde la medianoche local: las 23:30 del día 10 son el día 10', () => {
@@ -124,115 +118,195 @@ describe('Practice Plan Model', () => {
       // UTC = 01:00 local, así que leerlo como instante mueve la antigüedad una
       // hora y, cerca de medianoche, un día entero.
       const lateNight = new Date(2026, 10, 10, 23, 30).getTime();
-      const candidate = { id: '1', status: 'learning' as const, addedAt: tenDaysAgo, lastPracticedDay: '2026-11-10', rhythm: 'Reel', favorite: false };
-      const single = computeTargets(1, 1); // T(learning) = 1 día: urgencia = días
+      const candidate = mk('1', { lastPracticedDay: '2026-11-10' });
+      const oneDay = { ...BASE, shaky: 1 }; // urgencia = días
 
       // 23:30 del 10: aún es el día en que se tocó (23,5 horas, no más).
-      expect(urgencyOf(candidate, single, lateNight)).toBeCloseTo(23.5 / 24, 5);
+      expect(urgencyOf(candidate, oneDay, lateNight)).toBeCloseTo(23.5 / 24, 5);
       // 00:30 del 11: el día 10 ya ha cumplido entero, no «casi».
-      expect(urgencyOf(candidate, single, lateNight + 3_600_000)).toBeGreaterThan(1);
+      expect(urgencyOf(candidate, oneDay, lateNight + 3_600_000)).toBeGreaterThan(1);
     });
   });
 
   describe('buildPracticeList', () => {
-    const targets = computeTargets(10, 5); // T = factor * 2
-    // learning: 2 · shaky: 3 · playing_along: 4 · solo_ready: 8 · mastered: 12
-    // (`to_learn` no tiene intervalo: es el backlog, no un peldaño — #50)
-
-    it('handles empty candidates', () => {
-      const result = buildPracticeList([], { seed: 123, nowMs, dailyTarget: 5 });
+    it('con la lista vacía no devuelve nada', () => {
+      const result = buildPracticeList([], { seed: 123, nowMs, dailyTarget: 5, base: BASE });
       expect(result.entries).toEqual([]);
       expect(result.overflow).toBe(0);
     });
 
-    it('handles overflow when overdue > dailyTarget', () => {
-      // 10 overdue candidates. Target 8.
-      const candidates = Array.from({ length: 10 }, (_, i) => ({
-        id: `id${i}`,
-        status: 'learning' as const,
-        addedAt: new Date(nowMs - (20 + i) * 86_400_000).toISOString(), // Very overdue
-        lastPracticedDay: null,
-        rhythm: 'Reel',
-        favorite: false,
-      }));
-      const result = buildPracticeList(candidates, { seed: 123, nowMs, dailyTarget: 8 });
+    it('desborda cuando las vencidas superan el cupo, y lo cuenta', () => {
+      const candidates = Array.from({ length: 10 }, (_, i) =>
+        mk(`id${i}`, { lastPracticedDay: dayBefore(30 + i) }),
+      );
+      const result = buildPracticeList(candidates, { seed: 123, nowMs, dailyTarget: 8, base: BASE });
       expect(result.entries).toHaveLength(8);
       expect(result.overflow).toBe(2);
-      expect(result.entries.every(e => e.reason === 'overdue')).toBe(true);
+      expect(result.entries.every((entry) => entry.reason === 'overdue')).toBe(true);
     });
 
-    it('implements respiro positions based on knownThreshold', () => {
-      // 10 known candidates, threshold 8. Positions 4 and 8 should be 'rest'.
-      const candidates = Array.from({ length: 15 }, (_, i) => ({
-        id: `id${i}`,
-        status: (i < 10 ? 'solo_ready' : 'learning') as LadderStatus,
-        addedAt: new Date(nowMs - 1 * 86_400_000).toISOString(),
-        lastPracticedDay: null,
-        rhythm: 'Reel',
-        favorite: false,
-      }));
-      
-      const result = buildPracticeList(candidates, { seed: 123, nowMs, dailyTarget: 12, knownThreshold: 8 });
-      
-      expect(result.entries[3]?.reason).toBe('rest'); // pos 4
-      expect(result.entries[7]?.reason).toBe('rest'); // pos 8
+    it('el umbral de vencida es pasarse del intervalo, no llegar justo', () => {
+      // Medianoche local de invierno: 10 días son exactamente 10, y el intervalo
+      // de `shaky` es 10. Justo en el límite no está vencida; un día más, sí.
+      const onLimit = mk('a-on-limit', { lastPracticedDay: dayBefore(10, winterMidnight) });
+      const pastIt = mk('b-past', { lastPracticedDay: dayBefore(11, winterMidnight) });
+      const filler = Array.from({ length: 6 }, (_, i) =>
+        mk(`z${i}`, { lastPracticedDay: dayBefore(1, winterMidnight) }),
+      );
+
+      const res = buildPracticeList(
+        [...filler, onLimit, pastIt],
+        { seed: 7, nowMs: winterMidnight, dailyTarget: 6, base: BASE },
+      );
+      expect(res.entries.find((e) => e.candidate.id === 'b-past')?.reason).toBe('overdue');
+      expect(res.entries.find((e) => e.candidate.id === 'a-on-limit')?.reason).not.toBe('overdue');
+      expect(OVERDUE_AT).toBe(1);
     });
 
-    it('implements respiro position 4 only when known < knownThreshold', () => {
-      // 3 known candidates, threshold 8. Only pos 4 should be 'rest'.
-      const candidates = Array.from({ length: 15 }, (_, i) => ({
-        id: `id${i}`,
-        status: (i < 3 ? 'solo_ready' : 'learning') as LadderStatus,
-        addedAt: new Date(nowMs - 1 * 86_400_000).toISOString(),
-        lastPracticedDay: null,
-        rhythm: 'Reel',
-        favorite: false,
-      }));
-      
-      const result = buildPracticeList(candidates, { seed: 123, nowMs, dailyTarget: 12, knownThreshold: 8 });
-      
-      expect(result.entries[3]?.reason).toBe('rest'); // pos 4
-      expect(result.entries[7]?.reason).not.toBe('rest'); // pos 8
+    it('las plazas de trabajo van por urgencia: los veinte días salen antes que los de cinco', () => {
+      // Nada vencido (base 100), así que todo entra por relleno: es justo el
+      // caso en el que antes el orden era ruido (#66).
+      const big = { ...BASE, shaky: 100 };
+      const old = Array.from({ length: 4 }, (_, i) => mk(`old${i}`, { lastPracticedDay: dayBefore(20) }));
+      const fresh = Array.from({ length: 4 }, (_, i) => mk(`new${i}`, { lastPracticedDay: dayBefore(5) }));
+
+      const res = buildPracticeList([...fresh, ...old], { seed: 99, nowMs, dailyTarget: 4, base: big });
+      expect(res.entries.map((e) => e.candidate.id).sort()).toEqual(['old0', 'old1', 'old2', 'old3']);
     });
 
-    it('diversifies rhythms (no runs of 4+)', () => {
-      // 6 Jig + 6 Reel, target 8. maxConsecutive 3.
-      const candidates = [
-        ...Array.from({ length: 6 }, (_, i) => ({ id: `jig${i}`, status: 'learning' as const, addedAt: new Date(nowMs - 1 * 86_400_000).toISOString(), lastPracticedDay: null, rhythm: 'Jig', favorite: false })),
-        ...Array.from({ length: 6 }, (_, i) => ({ id: `reel${i}`, status: 'learning' as const, addedAt: new Date(nowMs - 1 * 86_400_000).toISOString(), lastPracticedDay: null, rhythm: 'Reel', favorite: false })),
-      ];
-      
-      const result = buildPracticeList(candidates, { seed: 123, nowMs, dailyTarget: 8, maxConsecutiveRhythm: 3 });
-      
+    it('un playing_along de veinte días adelanta a un shaky de cinco: manda el intervalo', () => {
+      const playing = mk('playing', { status: 'playing_along', lastPracticedDay: dayBefore(20, winterMidnight) });
+      const shaky = mk('shaky', { lastPracticedDay: dayBefore(5, winterMidnight) });
+      const res = buildPracticeList([shaky, playing], {
+        seed: 1,
+        nowMs: winterMidnight,
+        dailyTarget: 1,
+        base: { shaky: 14, playing_along: 20, solo_ready: 40, mastered: 80 },
+      });
+      // 20/20 = 1,0 (justo en el límite, no vencida) frente a 5/14 = 0,36.
+      expect(res.entries[0].candidate.id).toBe('playing');
+      expect(res.entries[0].reason).toBe('fill');
+    });
+
+    it('el hueco de descanso se ordena por días; la favorita solo desempata (#66)', () => {
+      // Una favorita de un día no puede quitarle el descanso a una de dos
+      // semanas: es exactamente el caso que se veía en producción.
+      const favorite = mk('fav-today', { status: 'playing_along', lastPracticedDay: dayBefore(1), favorite: true });
+      const stale = mk('stale', { status: 'playing_along', lastPracticedDay: dayBefore(15) });
+      const others = Array.from({ length: 8 }, (_, i) =>
+        mk(`s${i}`, { status: 'playing_along', lastPracticedDay: dayBefore(2) }),
+      );
+      const res = buildPracticeList(
+        [favorite, stale, ...others],
+        { seed: 5, nowMs, dailyTarget: 4, base: { ...BASE, playing_along: 100 }, knownThreshold: 8 },
+      );
+      expect(res.entries[3]?.reason).toBe('rest');
+      expect(res.entries[3]?.candidate.id).not.toBe('fav-today');
+    });
+
+    it('los huecos de descanso son las posiciones 4 y 8, y solo cuando hay sabidas de sobra', () => {
+      const known = Array.from({ length: 10 }, (_, i) =>
+        mk(`k${String(i).padStart(2, '0')}`, { status: 'solo_ready', lastPracticedDay: dayBefore(1) }),
+      );
+      const work = Array.from({ length: 5 }, (_, i) => mk(`w${i}`, { lastPracticedDay: dayBefore(1) }));
+      const res = buildPracticeList([...known, ...work], {
+        seed: 123, nowMs, dailyTarget: 12, base: BASE, knownThreshold: 8,
+      });
+      expect(res.entries[3]?.reason).toBe('rest');
+      expect([4, 5, 6].every((i) => res.entries[i]?.reason !== 'rest')).toBe(true);
+      expect(res.entries[7]?.reason).toBe('rest');
+    });
+
+    it('sin sabidas suficientes solo hay descanso en la cuarta plaza', () => {
+      const known = Array.from({ length: 3 }, (_, i) =>
+        mk(`k${i}`, { status: 'solo_ready', lastPracticedDay: dayBefore(1) }),
+      );
+      const work = Array.from({ length: 12 }, (_, i) => mk(`w${i}`, { lastPracticedDay: dayBefore(1) }));
+      const res = buildPracticeList([...known, ...work], {
+        seed: 123, nowMs, dailyTarget: 12, base: BASE, knownThreshold: 8,
+      });
+      expect(res.entries[3]?.reason).toBe('rest');
+      expect(res.entries[7]?.reason).not.toBe('rest');
+    });
+
+    it('la diversificación corta las rachas de ritmo', () => {
+      const jigs = Array.from({ length: 6 }, (_, i) => mk(`j${i}`, { lastPracticedDay: dayBefore(2), rhythm: 'Jig' }));
+      const reels = Array.from({ length: 6 }, (_, i) => mk(`r${i}`, { lastPracticedDay: dayBefore(1), rhythm: 'Reel' }));
+      const res = buildPracticeList([...jigs, ...reels], {
+        seed: 99, nowMs, dailyTarget: 8, base: BASE, maxConsecutiveRhythm: 3,
+      });
+
       let run = 1;
-      let lastRhythm = result.entries[0].candidate.rhythm;
-      for (let i = 1; i < result.entries.length; i++) {
-        const curr = result.entries[i].candidate.rhythm;
-        if (curr && curr.toLowerCase() === lastRhythm?.toLowerCase()) {
-          run++;
-          expect(run).toBeLessThan(4);
-        } else {
-          run = 1;
-        }
-        lastRhythm = curr;
+      for (let i = 1; i < res.entries.length; i++) {
+        const prev = res.entries[i - 1].candidate.rhythm?.toLowerCase();
+        const curr = res.entries[i].candidate.rhythm?.toLowerCase();
+        run = curr && curr === prev ? run + 1 : 1;
+        expect(run).toBeLessThan(4);
+      }
+      expect(new Set(res.entries.map((e) => e.candidate.rhythm)).size).toBeGreaterThan(1);
+    });
+
+    it('es determinista con la misma semilla, en los dos modos', () => {
+      const candidates = Array.from({ length: 20 }, (_, i) =>
+        mk(`id${i}`, { rhythm: i % 2 === 0 ? 'Jig' : 'Reel', favorite: i % 3 === 0 }),
+      );
+      for (const order of ['urgency', 'shuffled'] as const) {
+        const opts = { seed: 42, nowMs, dailyTarget: 10, base: BASE, order };
+        expect(buildPracticeList(candidates, opts)).toEqual(buildPracticeList(candidates, opts));
       }
     });
 
-    it('is deterministic with the same seed', () => {
-      const candidates = Array.from({ length: 20 }, (_, i) => ({
-        id: `id${i}`,
-        status: 'learning' as const,
-        addedAt: tenDaysAgo,
-        lastPracticedDay: null,
-        rhythm: i % 2 === 0 ? 'Jig' : 'Reel',
-        favorite: i % 3 === 0,
-      }));
-      
-      const opts = { seed: 42, nowMs, dailyTarget: 10 };
-      const res1 = buildPracticeList(candidates, opts);
-      const res2 = buildPracticeList(candidates, opts);
-      
-      expect(res1).toEqual(res2);
+    it('el orden de entrada no influye en el resultado, en los dos modos', () => {
+      const candidates = Array.from({ length: 20 }, (_, i) =>
+        mk(`id${String(i).padStart(2, '0')}`, {
+          addedAt: new Date(nowMs - 10 * 86_400_000).toISOString(),
+          rhythm: i % 2 === 0 ? 'Jig' : 'Reel',
+          favorite: i % 3 === 0,
+        }),
+      );
+      for (const order of ['urgency', 'shuffled'] as const) {
+        const opts = { seed: 4242, nowMs, dailyTarget: 10, base: BASE, order };
+        expect(buildPracticeList(candidates, opts)).toEqual(buildPracticeList([...candidates].reverse(), opts));
+      }
+    });
+
+    it('el modo shuffled sigue llenando el cupo y no repite tunes', () => {
+      const candidates = Array.from({ length: 30 }, (_, i) =>
+        mk(`id${String(i).padStart(2, '0')}`, { lastPracticedDay: dayBefore(i % 9) }),
+      );
+      const res = buildPracticeList(candidates, {
+        seed: 8, nowMs, dailyTarget: 8, base: BASE, order: 'shuffled',
+      });
+      expect(res.entries).toHaveLength(8);
+      expect(new Set(res.entries.map((e) => e.candidate.id)).size).toBe(8);
+    });
+  });
+
+  describe('capacityLoad (#66)', () => {
+    it('suma los toques al día que exigen los intervalos de cada peldaño', () => {
+      const candidates = [
+        ...Array.from({ length: 3 }, (_, i) => mk(`s${i}`)),
+        ...Array.from({ length: 2 }, (_, i) => mk(`p${i}`, { status: 'playing_along' })),
+      ];
+      // 3 / 10 + 2 / 20 = 0,4 toques al día.
+      const load = capacityLoad(candidates, BASE, 1);
+      expect(load.size).toBe(5);
+      expect(load.requiredPerDay).toBeCloseTo(0.4, 6);
+      expect(load.overCapacity).toBe(false);
+    });
+
+    it('avisa cuando el repertorio no cabe en el objetivo', () => {
+      const candidates = Array.from({ length: 40 }, (_, i) => mk(`s${String(i).padStart(2, '0')}`));
+      // 40 / 10 = 4 al día frente a un objetivo de 2.
+      const load = capacityLoad(candidates, BASE, 2);
+      expect(load.requiredPerDay).toBeCloseTo(4, 6);
+      expect(load.overCapacity).toBe(true);
+    });
+
+    it('sin tunes no hay carga ni NaN', () => {
+      expect(capacityLoad([], BASE, 8)).toEqual({
+        size: 0, requiredPerDay: 0, dailyTarget: 8, overCapacity: false,
+      });
     });
   });
 
@@ -248,70 +322,6 @@ describe('Practice Plan Model', () => {
         expect(rng1()).toBe(rng2());
       }
     });
-  });
-
-  describe('umbrales y estructura (estos tests muerden)', () => {
-    const iso = (daysAgo: number) => new Date(nowMs - daysAgo * 86_400_000).toISOString();
-    /** Día local de hace `days` días, como lo guarda `pr_repertoire.last_practiced_day`. */
-    const day = (daysAgo: number) => todayKeyFor(nowMs - daysAgo * 86_400_000);
-    const mk = (id: string, over: Partial<PracticeCandidate> = {}): PracticeCandidate => ({
-      id, status: 'learning', addedAt: iso(0), lastPracticedDay: day(0), rhythm: 'Reel', favorite: false, ...over,
-    });
-
-    it('fija el umbral de la regla dura en 2: por debajo no entra, por encima sí', () => {
-      // 100 candidatas y dailyTarget 10 => T(learning) = 10 días => la línea está
-      // en 20 días. La antigüedad se cuenta desde la medianoche local del día del
-      // ensayo, así que 19 días quedan por debajo (19,x) y 20 por encima (20,x):
-      // es el par más ajustado que admite la unidad de día.
-      const base = Array.from({ length: 98 }, (_, i) => mk(`z${String(i).padStart(3, '0')}`));
-      const low = mk('a-low', { lastPracticedDay: day(19) });   // 1.9x
-      const high = mk('b-high', { lastPracticedDay: day(20) }); // 2.0x
-      const res = buildPracticeList([...base, low, high], { seed: 7, nowMs, dailyTarget: 10 });
-      const eHigh = res.entries.find((e) => e.candidate.id === 'b-high');
-      const eLow = res.entries.find((e) => e.candidate.id === 'a-low');
-      expect(eHigh?.reason).toBe('overdue');
-      expect(eLow).toBeDefined();
-      expect(eLow?.reason).not.toBe('overdue');
-    });
-
-    it('el orden de entrada no influye en el resultado', () => {
-      const cands = Array.from({ length: 20 }, (_, i) =>
-        mk(`id${String(i).padStart(2, '0')}`, {
-          addedAt: iso(10), rhythm: i % 2 === 0 ? 'Jig' : 'Reel', favorite: i % 3 === 0,
-        }));
-      const opts = { seed: 4242, nowMs, dailyTarget: 10 };
-      expect(buildPracticeList(cands, opts)).toEqual(buildPracticeList([...cands].reverse(), opts));
-    });
-
-    it('el respiro ocupa solo las posiciones 4 y 8, no las intermedias', () => {
-      const cands = Array.from({ length: 15 }, (_, i) =>
-        mk(`id${String(i).padStart(2, '0')}`, {
-          status: (i < 10 ? 'solo_ready' : 'learning') as LadderStatus, addedAt: iso(1),
-        }));
-      const res = buildPracticeList(cands, { seed: 123, nowMs, dailyTarget: 12, knownThreshold: 8 });
-      expect(res.entries[3].reason).toBe('rest');
-      expect(res.entries[4].reason).not.toBe('rest');
-      expect(res.entries[5].reason).not.toBe('rest');
-      expect(res.entries[6].reason).not.toBe('rest');
-      expect(res.entries[7].reason).toBe('rest');
-    });
-
-    it('la diversificacion corta la racha que el muestreo produciria', () => {
-      // Urgencias dispares pero <2 (sin regla dura): los jigs dominan el peso y saldrian seguidos.
-      // Días locales: 2 días frente a hoy. Con T(learning) = 1,5 la urgencia de
-      // los jigs es ~1,6 (<2, sin regla dura) y la de los reels ~0,3.
-      const jigs = Array.from({ length: 6 }, (_, i) => mk(`j${i}`, { lastPracticedDay: day(2), rhythm: 'Jig' }));
-      const reels = Array.from({ length: 6 }, (_, i) => mk(`r${i}`, { lastPracticedDay: day(0), rhythm: 'Reel' }));
-      const res = buildPracticeList([...jigs, ...reels], { seed: 99, nowMs, dailyTarget: 8, maxConsecutiveRhythm: 3 });
-      let run = 1;
-      for (let i = 1; i < res.entries.length; i++) {
-        const prev = res.entries[i - 1].candidate.rhythm?.toLowerCase();
-        const curr = res.entries[i].candidate.rhythm?.toLowerCase();
-        run = curr && curr === prev ? run + 1 : 1;
-        expect(run).toBeLessThan(4);
-      }
-      expect(new Set(res.entries.map((e) => e.candidate.rhythm)).size).toBeGreaterThan(1);
-    });
 
     it('mulberry32 no degenera con semilla 0', () => {
       const rng = mulberry32(0);
@@ -319,6 +329,13 @@ describe('Practice Plan Model', () => {
     });
   });
 
+  describe('el descanso admite sabidas y nunca el taller', () => {
+    it('KNOWN_STATUSES son tres peldaños de mantenimiento', () => {
+      expect(KNOWN_STATUSES).toContain('mastered');
+      expect(KNOWN_STATUSES).not.toContain('shaky');
+      expect(KNOWN_STATUSES).not.toContain('learning');
+    });
+  });
 });
 
 /* ── vista de la lista del día (#36) ────────────────────────────── */
@@ -327,7 +344,7 @@ describe('Practice Plan Model', () => {
 function repertoireRow(overrides: Partial<RepertoireRow> & { id: string; rhythm?: string | null }): RepertoireRow {
   const { rhythm, ...rest } = overrides;
   return {
-    status: 'learning',
+    status: 'shaky',
     shelved: false,
     favorite: false,
     rating: null,
@@ -366,14 +383,24 @@ describe('toCandidates (#36)', () => {
     expect(toCandidates(rows).map((candidate) => candidate.id)).toEqual(['a', 'c']);
   });
 
-  it('deja fuera el backlog: una pieza sin empezar no puede estar vencida (#50)', () => {
+  it('deja fuera el backlog y el taller: ni lo no empezado ni lo que se aprende rotan aquí (#50, #66)', () => {
     const rows = [
-      repertoireRow({ id: 'learning' }),
+      repertoireRow({ id: 'shaky' }),
+      repertoireRow({ id: 'learning', status: 'learning' }),
       repertoireRow({ id: 'deseo', status: 'to_learn' }),
       repertoireRow({ id: 'mastered', status: 'mastered' }),
     ];
 
-    expect(toCandidates(rows).map((candidate) => candidate.id)).toEqual(['learning', 'mastered']);
+    expect(toCandidates(rows).map((candidate) => candidate.id)).toEqual(['shaky', 'mastered']);
+  });
+
+  it('una tune en el taller con meses de antigüedad tampoco entra (#66)', () => {
+    const rows = [
+      repertoireRow({ id: 'taller', status: 'learning', last_practiced_day: '2026-01-05' }),
+      repertoireRow({ id: 'shaky' }),
+    ];
+
+    expect(toCandidates(rows).map((candidate) => candidate.id)).toEqual(['shaky']);
   });
 
   it('usa el ritmo personal, no el del catálogo', () => {
