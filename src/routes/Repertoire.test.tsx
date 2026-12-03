@@ -37,6 +37,7 @@ vi.mock('../lib/catalogue-db', () => ({
 vi.mock('../lib/practice', () => ({
   logPractice: vi.fn(async () => undefined),
   registerPracticeDay: vi.fn(async () => 0),
+  fetchPracticeNotes: vi.fn(async () => []),
 }));
 
 vi.mock('../lib/tags-db', async (importOriginal) => {

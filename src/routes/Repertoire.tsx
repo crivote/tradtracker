@@ -35,6 +35,7 @@ import {
 } from '../lib/overdue';
 import { readPrefs, writePrefs, type PracticePrefs } from '../lib/practice-storage';
 import TuneCard from '../components/TuneCard';
+import type { PracticeNote } from '../lib/practice';
 import StatStrip from '../components/insights/StatStrip';
 import OverdueHistogram from '../components/insights/OverdueHistogram';
 import OverdueTrendChart from '../components/insights/OverdueTrendChart';
@@ -85,6 +86,8 @@ function BandView(props: {
   group: BandGroup;
   now: number;
   onPractise: (row: RepertoireRow) => void | Promise<void>;
+  /** Las notas de ensayo por tune (#69), ya agrupadas por el store. */
+  notesFor: (id: string) => readonly PracticeNote[];
 }) {
   let grid: HTMLDivElement | undefined;
 
@@ -148,7 +151,14 @@ function BandView(props: {
       >
         <div class="grid-4" ref={grid}>
           <For each={rows()}>
-            {(row) => <TuneCard row={row} now={props.now} onPractise={props.onPractise} />}
+            {(row) => (
+              <TuneCard
+                row={row}
+                now={props.now}
+                onPractise={props.onPractise}
+                notes={props.notesFor(row.id)}
+              />
+            )}
           </For>
         </div>
 
@@ -428,7 +438,14 @@ export default function Repertoire() {
           }
         >
           <For each={groups()}>
-            {(group) => <BandView group={group} now={store.now()} onPractise={store.practise} />}
+            {(group) => (
+              <BandView
+                group={group}
+                now={store.now()}
+                onPractise={store.practise}
+                notesFor={store.notesFor}
+              />
+            )}
           </For>
         </Show>
       </Show>

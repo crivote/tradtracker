@@ -280,3 +280,48 @@ describe('el menú de tres puntos (#29)', () => {
     expect(link.getAttribute('href')).toBe('/repertoire/row-42');
   });
 });
+
+describe('notas de ensayo en la carta (#69)', () => {
+  it('sin notas no hay bocadillo: el icono no aparece vacío', () => {
+    mount([row()]);
+    expect(document.querySelector('.note-toggle')).toBeNull();
+  });
+
+  it('con notas, el bocadillo se abre y se cierra con el mismo toque', () => {
+    const notes = [
+      { repertoireId: 'row-a', day: daysAgo(2), comment: 'el B no sale' },
+      { repertoireId: 'row-a', day: daysAgo(20), comment: 'mejor en solitario' },
+    ];
+    const history = createMemoryHistory();
+    history.set({ value: '/' });
+    render(() => (
+      <MemoryRouter history={history}>
+        <Route
+          path="/"
+          component={() => (
+            <div class="repertoire-home">
+              <TuneCard row={row()} now={NOW} onPractise={() => undefined} notes={notes} />
+            </div>
+          )}
+        />
+        <Route path="/repertoire/:id" component={() => <p>detail</p>} />
+      </MemoryRouter>
+    ));
+
+    const toggle = document.querySelector('.note-toggle') as HTMLButtonElement;
+    expect(toggle).toBeTruthy();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    // La cifra dice cuántas hay; el texto, no: eso se abre a demanda.
+    expect(toggle.textContent).toContain('2');
+    expect(document.querySelector('.note-bubble')).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    const bubble = document.querySelector('.note-bubble')!;
+    expect(bubble.textContent).toContain('el B no sale');
+    expect(bubble.textContent).toContain('mejor en solitario');
+
+    fireEvent.click(toggle);
+    expect(document.querySelector('.note-bubble')).toBeNull();
+  });
+});

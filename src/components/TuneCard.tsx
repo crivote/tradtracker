@@ -13,6 +13,8 @@ import {
   type RepertoireRow,
 } from '../lib/repertoire-model';
 import { focalPosition } from '../lib/image-sources';
+import { formatDay } from '../lib/format';
+import type { PracticeNote } from '../lib/practice';
 import PlayTrigger from './PlayTrigger';
 import { useTuneHref } from '../lib/tune-back';
 
@@ -48,6 +50,11 @@ export interface TuneCardProps {
    * peldaño: el cajón manda sobre la escalera.
    */
   showLevel?: boolean;
+  /**
+   * Las notas de ensayo de la tune, la más reciente primero (#69). Sin notas no
+   * hay bocadillo: el icono no aparece vacío.
+   */
+  notes?: readonly PracticeNote[];
 }
 
 /**
@@ -58,6 +65,8 @@ let activeMenu: (() => void) | null = null;
 
 export default function TuneCard(props: TuneCardProps) {
   const [menuOpen, setMenuOpen] = createSignal(false);
+  /** El bocadillo de notas (#69) se abre y se cierra con el mismo toque. */
+  const [notesOpen, setNotesOpen] = createSignal(false);
   // La ficha se abre desde la banda de la home y su «Back» vuelve a la home.
   const tuneHref = useTuneHref();
 
@@ -95,6 +104,20 @@ export default function TuneCard(props: TuneCardProps) {
       if (event.key === 'Escape') closeMenu();
     };
     const onClickAway = () => closeMenu();
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('click', onClickAway);
+    onCleanup(() => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('click', onClickAway);
+    });
+  });
+
+  createEffect(() => {
+    if (!notesOpen()) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setNotesOpen(false);
+    };
+    const onClickAway = () => setNotesOpen(false);
     document.addEventListener('keydown', onKeyDown);
     document.addEventListener('click', onClickAway);
     onCleanup(() => {
@@ -256,6 +279,42 @@ export default function TuneCard(props: TuneCardProps) {
           </Show>
           <span class="n">{summary().text}</span>
         </p>
+
+        {/* Las notas del ensayo, a la vista (#69): el comentario vivía enterrado en
+            el popup y no se podía leer desde la biblioteca. El icono solo existe
+            si hay algo que leer. */}
+        <Show when={props.notes && props.notes.length > 0}>
+          <div class="card-notes">
+            <button
+              type="button"
+              class="note-toggle"
+              aria-expanded={notesOpen()}
+              aria-label={`${props.notes!.length} practice ${props.notes!.length === 1 ? 'note' : 'notes'} for ${title()}`}
+              onClick={(event) => {
+                event.stopPropagation();
+                setNotesOpen(!notesOpen());
+              }}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 5h16v11H9l-5 4z" />
+              </svg>
+              <span>{props.notes!.length}</span>
+            </button>
+
+            <Show when={notesOpen()}>
+              <div class="note-bubble" role="region" aria-label={`Practice notes for ${title()}`}>
+                <For each={props.notes!.slice(0, 3)}>
+                  {(note) => (
+                    <p class="note-entry">
+                      <span class="note-day">{formatDay(note.day)}</span>
+                      {note.comment}
+                    </p>
+                  )}
+                </For>
+              </div>
+            </Show>
+          </div>
+        </Show>
       </div>
     </article>
   );

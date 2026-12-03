@@ -868,6 +868,87 @@
 .repertoire-home .quality .n {
   letter-spacing: 0.01em;
 }
+/* ── notas de ensayo en la carta (#69) ───────────────────────────
+   La carta tiene alto fijo (`aspect-ratio`) y `overflow: hidden`, así que el
+   bocadillo **flota** sobre el cuerpo en vez de empujarlo: en flujo, se comería
+   el texto de la carta o se saldría y lo recortaría. */
+.repertoire-home .card-notes {
+  margin-top: 8px;
+  position: relative;
+}
+
+.repertoire-home .note-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  font-family: var(--sans);
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.86);
+  background: rgba(24, 18, 12, 0.46);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.repertoire-home .note-toggle svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}
+
+.repertoire-home .note-toggle:hover {
+  background: rgba(24, 18, 12, 0.62);
+}
+
+/* Sobre papel, el botón va en tinta: el blanco no se lee. */
+.repertoire-home .card--bare .note-toggle {
+  color: var(--ink);
+  background: rgba(120, 104, 80, 0.12);
+  border-color: var(--line);
+}
+
+.repertoire-home .note-bubble {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 6px);
+  width: min(260px, 92vw);
+  max-height: 150px;
+  overflow: auto;
+  z-index: 4;
+  padding: 9px 11px;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  box-shadow: 0 14px 26px -18px rgba(58, 42, 20, 0.6);
+  font-family: var(--sans);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.repertoire-home .note-entry {
+  margin: 0;
+}
+
+.repertoire-home .note-entry + .note-entry {
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px solid var(--line);
+}
+
+.repertoire-home .note-day {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
 .repertoire-home .quality.none {
   color: rgba(255, 255, 255, 0.42);
   font-style: italic;

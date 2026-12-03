@@ -22,6 +22,7 @@ import {
   type TuneStatus,
 } from './repertoire';
 import { openPractice } from './practice-mark';
+import { fetchPracticeNotes, type PracticeNote } from './practice';
 import { REPERTOIRE_CHANGED } from './add-tune';
 
 export interface RepertoireStore {
@@ -32,6 +33,12 @@ export interface RepertoireStore {
   now: Accessor<number>;
   /** Id de la fila que está escribiendo (alta, peldaño, favorita). */
   busyId: Accessor<string | number | null>;
+  /**
+   * Las notas de ensayo de una tune, la más reciente primero (#69). Vacío si no
+   * tiene ninguna. Se cargan con el repertorio y **no pueden tumbar la
+   * pantalla**: si la consulta falla, las cartas se pintan sin bocadillo.
+   */
+  notesFor: (id: string) => readonly PracticeNote[];
   /** Carga con estado de carga: la pantalla enseña «Loading…», no una rejilla vacía. */
   load: () => Promise<void>;
   /** Recarga sin estado de carga: tras escribir, para que no parpadee la rejilla. */
@@ -58,15 +65,40 @@ export function createRepertoireStore(): RepertoireStore {
   const [error, setError] = createSignal<string | null>(null);
   const [now, setNow] = createSignal(Date.now());
   const [busyId, setBusyId] = createSignal<string | number | null>(null);
+  const [notes, setNotes] = createSignal<ReadonlyMap<string, PracticeNote[]>>(new Map());
 
   const message = (cause: unknown): string =>
     cause instanceof Error ? cause.message : String(cause);
+
+  /**
+   * Las notas, en su propio viaje y en blando: son un adorno de la carta y un
+   * fallo aquí no puede dejar el repertorio sin pintar. Se piden enteras —hoy
+   * son decenas— y se agrupan por tune para que cada carta lea la suya sin una
+   * consulta por carta.
+   */
+  const loadNotes = async () => {
+    try {
+      const list = await fetchPracticeNotes();
+      const grouped = new Map<string, PracticeNote[]>();
+      for (const note of list) {
+        const bucket = grouped.get(note.repertoireId);
+        if (bucket) bucket.push(note);
+        else grouped.set(note.repertoireId, [note]);
+      }
+      setNotes(grouped);
+    } catch {
+      /* sin notas se pinta igual: no es un dato del que dependa la pantalla */
+    }
+  };
+
+  const notesFor = (id: string): readonly PracticeNote[] => notes().get(id) ?? [];
 
   const load = async () => {
     setLoading(true);
     setError(null);
     try {
-      setRows(await fetchRepertoire());
+      const [loaded] = await Promise.all([fetchRepertoire(), loadNotes()]);
+      setRows(loaded);
       setNow(Date.now());
     } catch (cause) {
       setError(message(cause));
@@ -77,7 +109,8 @@ export function createRepertoireStore(): RepertoireStore {
 
   const reload = async () => {
     try {
-      setRows(await fetchRepertoire());
+      const [loaded] = await Promise.all([fetchRepertoire(), loadNotes()]);
+      setRows(loaded);
       setNow(Date.now());
     } catch (cause) {
       setError(message(cause));
@@ -154,6 +187,7 @@ export function createRepertoireStore(): RepertoireStore {
     error,
     now,
     busyId,
+    notesFor,
     load,
     reload,
     practise,

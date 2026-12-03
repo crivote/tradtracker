@@ -290,3 +290,51 @@ export async function unmarkPractice(repertoireId: string, day: string): Promise
     );
   }
 }
+
+/**
+ * Una nota de ensayo con su día: lo que el dueño escribió al marcar (#69).
+ *
+ * El comentario vive en `pr_practice`, no en el repertorio: es una nota de ese
+ * ensayo, y la misma tune puede tener varias. `pr_repertoire.notes` es otra
+ * cosa —una nota de la tune, no del toque— y no se mezclan.
+ */
+export interface PracticeNote {
+  repertoireId: string;
+  /** Día local `YYYY-MM-DD` del ensayo. */
+  day: string;
+  comment: string;
+}
+
+/**
+ * Las notas de ensayo, **la más reciente primero**.
+ *
+ * Con `repertoireId` devuelve las de una tune (la ficha); sin él, todo el
+ * histórico de notas, que hoy son decenas de filas y sirve para pintar el
+ * bocadillo de cada carta sin una consulta por carta.
+ *
+ * El filtro va en la consulta y no en el cliente: `comment is null` es la
+ * mayoría de las marcas y no tiene sentido traerlas para descartarlas.
+ */
+export async function fetchPracticeNotes(repertoireId?: string): Promise<PracticeNote[]> {
+  let query = supabase
+    .from('pr_practice')
+    .select('repertoire_id, day, comment')
+    .not('comment', 'is', null)
+    .order('day', { ascending: false });
+
+  if (repertoireId) query = query.eq('repertoire_id', repertoireId);
+
+  const { data, error } = await query;
+  if (error) throw new Error(`Could not load the practice notes: ${error.message}`);
+
+  const rows = Array.isArray(data) ? data : [];
+  const notes: PracticeNote[] = [];
+  for (const row of rows) {
+    const id = (row as { repertoire_id?: unknown })?.repertoire_id;
+    const day = (row as { day?: unknown })?.day;
+    const comment = (row as { comment?: unknown })?.comment;
+    if (typeof id !== 'string' || typeof day !== 'string' || typeof comment !== 'string') continue;
+    notes.push({ repertoireId: id, day, comment });
+  }
+  return notes;
+}

@@ -27,6 +27,10 @@ const h = vi.hoisted(() => ({
   upsertOptions: [] as any[],
   /** Respuesta de `fetchDayMarks`. */
   marksResult: { data: null, error: null } as any,
+  /** Respuesta de `fetchPracticeNotes`. */
+  notesResult: { data: null, error: null } as any,
+  notesFilters: [] as any[],
+  notesOrder: null as any,
   marksSelect: '' as string,
   marksFilters: [] as any[],
   deleteResult: { error: null } as any,
@@ -52,6 +56,14 @@ vi.mock('./supabase', () => {
         return self;
       },
       select: () => self,
+      not: (column: string, operator: string, value: unknown) => {
+        log?.({ method: 'not', column, operator, value });
+        return self;
+      },
+      order: (column: string, options: unknown) => {
+        log?.({ method: 'order', column, options });
+        return self;
+      },
       maybeSingle: async () => result,
       single: async () => result,
       then: (resolve: any, reject: any) => Promise.resolve(result).then(resolve, reject),
@@ -73,6 +85,10 @@ vi.mock('./supabase', () => {
           },
           select: (columns: string) => {
             h.marksSelect = columns;
+            // Las notas usan la misma cadena: se distingue por el `select`.
+            if (columns.includes('comment')) {
+              return chain(h.notesResult, (call) => h.notesFilters.push(call));
+            }
             return chain(h.marksResult, (call) => h.marksFilters.push(call));
           },
           delete: () => {
@@ -101,6 +117,7 @@ vi.mock('./supabase', () => {
 
 import {
   fetchDayMarks,
+  fetchPracticeNotes,
   logPractice,
   markPracticeDay,
   practiceRowsForDay,
@@ -117,6 +134,9 @@ beforeEach(() => {
   h.marksResult = { data: null, error: null };
   h.marksSelect = '';
   h.marksFilters = [];
+  h.notesResult = { data: null, error: null };
+  h.notesFilters = [];
+  h.notesOrder = null;
   h.deleteResult = { error: null };
   h.rpcResult = { error: null };
   h.deletes = [];
@@ -390,5 +410,51 @@ describe('unmarkPractice: quitar la marca de un día', () => {
     await expect(failure).rejects.toThrow(/reload the page/);
     // El borrado sí ocurrió: la marca ya no está y la fecha puede estar movida.
     expect(h.deletes).toEqual([{ repertoire_id: 'row-a', day: '2026-11-10' }]);
+  });
+});
+
+describe('fetchPracticeNotes: las notas para leerlas en las tunes (#69)', () => {
+  it('pide solo las que tienen comentario y las devuelve de la más reciente a la más antigua', async () => {
+    h.notesResult = {
+      data: [
+        { repertoire_id: 'row-a', day: '2026-12-01', comment: 'el B no sale' },
+        { repertoire_id: 'row-a', day: '2026-11-20', comment: 'mejor en solitario' },
+      ],
+      error: null,
+    };
+
+    const notes = await fetchPracticeNotes();
+
+    expect(notes).toEqual([
+      { repertoireId: 'row-a', day: '2026-12-01', comment: 'el B no sale' },
+      { repertoireId: 'row-a', day: '2026-11-20', comment: 'mejor en solitario' },
+    ]);
+    expect(h.notesFilters).toEqual(
+      expect.arrayContaining([
+        { method: 'not', column: 'comment', operator: 'is', value: null },
+        { method: 'order', column: 'day', options: { ascending: false } },
+      ]),
+    );
+  });
+
+  it('con `repertoireId` filtra por la tune (la ficha)', async () => {
+    h.notesResult = { data: [], error: null };
+    await fetchPracticeNotes('row-a');
+    expect(h.notesFilters).toContainEqual({ method: 'eq', col: 'repertoire_id', val: 'row-a' });
+  });
+
+  it('descarta filas sin los tres campos en vez de devolver huecos', async () => {
+    h.notesResult = {
+      data: [
+        { repertoire_id: 'row-a', day: '2026-12-01', comment: 'ok' },
+        { repertoire_id: null, day: '2026-12-01', comment: 'sin tune' },
+        { repertoire_id: 'row-b', day: null, comment: 'sin día' },
+        { repertoire_id: 'row-c', day: '2026-12-01', comment: null },
+      ],
+      error: null,
+    };
+    await expect(fetchPracticeNotes()).resolves.toEqual([
+      { repertoireId: 'row-a', day: '2026-12-01', comment: 'ok' },
+    ]);
   });
 });
