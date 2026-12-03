@@ -48,7 +48,7 @@ nunca con la paleta oscura del detalle.
 | `/learning` | **Banco de trabajo**: lista con dwell, ensayos, disparador de reproducción por fila y las tres salidas; tope configurable (6 por defecto). |
 | `/level/:band` | **Listado**: tabla de consulta de un peldaño, del backlog (`to_learn`), del cajón (`shelved`) o de todo (`all`). Ahí vive el etiquetado en bloque. |
 | `/practice` | Lista de ensayo del día: **vencidas primero por urgencia** (intervalo absoluto por peldaño), selector de orden `Oldest first` / `Shuffled` y aviso de capacidad cuando los intervalos piden más toques al día que el objetivo. `learning` no entra: es el taller (#66). |
-| `/history` | **Historial**: ensayos agrupados por día local, cifras del rango (7/30/90 días) y gráfica de barras con un carril por día. Solo lectura. |
+| `/history` | **Historial**: ensayos agrupados por día local, cifras del rango y gráfica de barras con un carril por día. Los rangos se ofrecen según la historia registrada (el de 90 días solo aparece cuando la hay). Solo lectura. |
 | `/search` | Búsqueda sobre el repertorio (cruza peldaños y aparcadas). |
 | `/repertoire/:id` | Detalle de la tune (paleta oscura, no papel). |
 | `/about` | Procedencia y tamaño del catálogo. |
