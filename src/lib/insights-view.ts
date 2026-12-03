@@ -103,19 +103,3 @@ export function previousSundayLabel(nowMs: number): string {
   return date.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric' });
 }
 
-/**
- * `30 Oct`: el primer día con estado registrado en la escalera (`null` si no hay
- * ningún evento `status`). Es lo que explica una composición toda en `sinEstado`
- * —la escalera no tiene historia anterior—, y sale del dato, no de una constante.
- */
-export function ladderHistorySince(events: readonly InsightEvent[]): string | null {
-  let earliest: number | null = null;
-  for (const event of events) {
-    if (event.kind !== 'status') continue;
-    const ms = new Date(event.at).getTime();
-    if (!Number.isFinite(ms)) continue;
-    if (earliest === null || ms < earliest) earliest = ms;
-  }
-  if (earliest === null) return null;
-  return new Date(earliest).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-}

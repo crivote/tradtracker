@@ -14,7 +14,6 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_OVERDUE_BASE,
   MAINTENANCE_BANDS,
-  compositionByWeek,
   overdueDelta,
   overdueHistogram,
   overdueTrend,
@@ -131,7 +130,9 @@ describe('TARGET_DAYS_BY_BAND', () => {
 });
 
 describe('overdueHistogram', () => {
-  it('reparte los siete tramos con sus fronteras exactas (3/4, 7/8, 14/15, 30/31, 60/61, 90/91)', () => {
+  it('reparte los seis tramos con sus fronteras exactas (3/4, 7/8, 14/15, 30/31, 60/61)', () => {
+    // `61+` es abierto desde #67: `61–90` y `90+` se fusionaron porque en el
+    // repertorio real sumaban 0 y 1 de 369.
     const rows = [3, 4, 7, 8, 14, 15, 30, 31, 60, 61, 90, 91].map((days, index) =>
       practicedRow(`t${index}`, 'mastered', NOW, days),
     );
@@ -144,8 +145,7 @@ describe('overdueHistogram', () => {
       '8-14': 2,
       '15-30': 2,
       '31-60': 2,
-      '61-90': 2,
-      '90+': 1,
+      '61+': 3,
     });
     expect(histogram.buckets.map((bucket) => bucket.label)).toEqual([
       '0–3',
@@ -153,8 +153,7 @@ describe('overdueHistogram', () => {
       '8–14',
       '15–30',
       '31–60',
-      '61–90',
-      '90+',
+      '61+',
     ]);
     // Doce filas con día, todas en rotación: el universo son doce.
     expect(histogram.universe).toBe(12);
@@ -186,8 +185,7 @@ describe('overdueHistogram', () => {
       '8-14': 0,
       '15-30': 0,
       '31-60': 0,
-      '61-90': 0,
-      '90+': 1,
+      '61+': 1,
     });
     // Los tramos más `sinRegistro` son el universo entero, sin repetir a nadie.
     expect(
@@ -339,8 +337,8 @@ describe('overdueHistogram', () => {
     expect(histogram.sinRegistro).toBe(0);
     expect(histogram.overdue).toBe(0);
     expect(histogram.overduePct).toBe(0);
-    expect(histogram.buckets.map((bucket) => bucket.count)).toEqual([0, 0, 0, 0, 0, 0, 0]);
-    expect(histogram.buckets.map((bucket) => bucket.pct)).toEqual([0, 0, 0, 0, 0, 0, 0]);
+    expect(histogram.buckets.map((bucket) => bucket.count)).toEqual([0, 0, 0, 0, 0, 0]);
+    expect(histogram.buckets.map((bucket) => bucket.pct)).toEqual([0, 0, 0, 0, 0, 0]);
     expect(histogram.byBand).toHaveLength(4);
     expect(histogram.byBand.every((band) => band.practiced === 0 && band.overdue === 0)).toBe(true);
   });
@@ -561,74 +559,6 @@ describe('overdueDelta', () => {
     });
     expect(delta.byBand).toHaveLength(4);
     expect(delta.byBand.every((band) => band.deltaPp === 0)).toBe(true);
-  });
-});
-
-describe('compositionByWeek', () => {
-  it('compone cada semana con el último evento `status` hasta su domingo', () => {
-    const rows = [
-      row({ id: 'a', status: 'solo_ready' }),
-      row({ id: 'b', status: 'mastered' }),
-      row({ id: 'd', status: 'solo_ready', shelved: true }),
-      row({ id: 'backlog', status: 'to_learn' }),
-    ];
-    const events = [
-      statusEvent('a', 'shaky', '2026-10-30T10:00:00+00:00'),
-      statusEvent('b', 'mastered', '2026-11-10T10:00:00+00:00'),
-    ];
-
-    const weeks = compositionByWeek(rows, events, 3, NOW);
-
-    expect(weeks.map((week) => week.key)).toEqual(['2026-10-26', '2026-11-02', '2026-11-09']);
-    // El universo incluye la aparcada (conserva su peldaño) y excluye el backlog.
-    expect(weeks.map((week) => week.total)).toEqual([3, 3, 3]);
-    // Antes del primer evento, todo «sin estado registrado»: no se inventa.
-    expect(weeks[0].byBand).toEqual({
-      learning: 0,
-      shaky: 1,
-      playing_along: 0,
-      solo_ready: 0,
-      mastered: 0,
-    });
-    expect(weeks[0].sinEstado).toBe(2);
-    expect(weeks[1]).toMatchObject({ sinEstado: 2 });
-    // La última: `a` sigue shaky en el registro (su fila ya dice solo_ready, pero
-    // no hay evento que lo respalde) y `b` entra al cargarse el 10.
-    expect(weeks[2]).toMatchObject({
-      sinEstado: 1,
-      byBand: { learning: 0, shaky: 1, playing_along: 0, solo_ready: 0, mastered: 1 },
-    });
-    // Cada semana reparte el universo entero entre peldaños y `sinEstado`.
-    for (const week of weeks) {
-      const counted =
-        week.sinEstado + Object.values(week.byBand).reduce((sum, value) => sum + value, 0);
-      expect(counted).toBe(week.total);
-    }
-  });
-
-  it('arranca con todas las semanas sin estado cuando no hay eventos', () => {
-    const weeks = compositionByWeek([row({ id: 'a', status: 'shaky' })], [], 2, NOW);
-
-    expect(weeks).toHaveLength(2);
-    expect(weeks.every((week) => week.sinEstado === 1)).toBe(true);
-    expect(weeks.every((week) => Object.values(week.byBand).every((value) => value === 0))).toBe(
-      true,
-    );
-  });
-
-  it('la semana en curso entra como última y se cierra con lo que ya pasó', () => {
-    const events = [statusEvent('a', 'learning', '2026-11-13T10:00:00+00:00')];
-    const weeks = compositionByWeek([row({ id: 'a', status: 'learning' })], events, 1, NOW);
-
-    expect(weeks).toHaveLength(1);
-    expect(weeks[0].key).toBe('2026-11-09');
-    expect(weeks[0].byBand.learning).toBe(1);
-    expect(weeks[0].sinEstado).toBe(0);
-  });
-
-  it('con `weeks` a cero no hay serie', () => {
-    expect(compositionByWeek([row({ id: 'a' })], [], 0, NOW)).toEqual([]);
-    expect(compositionByWeek([row({ id: 'a' })], [], -3, NOW)).toEqual([]);
   });
 });
 

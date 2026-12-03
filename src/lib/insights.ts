@@ -174,17 +174,6 @@ export interface OverdueDelta {
   enoughHistory: boolean;
 }
 
-export interface WeekComposition {
-  /** Clave del lunes que abre la semana, `YYYY-MM-DD` local. */
-  key: string;
-  /** El mismo lunes, en corto (`5 Oct`): es la etiqueta del eje. */
-  label: string;
-  total: number;
-  byBand: Record<LadderStatus, number>;
-  /** Filas sin evento `status` hasta el cierre de esa semana. */
-  sinEstado: number;
-}
-
 export interface RevisitSummary {
   /** Huecos consecutivos comparables (la tune tiene peldaño). */
   pairs: number;
@@ -344,10 +333,12 @@ interface OverdueRange {
 
 /**
  * Los tramos del histograma, en días desde el último ensayo. El primero empieza
- * en 0 —hoy, ayer, anteayer— y el último es abierto. `61–90` y `90+` existen
- * porque el tramo viejo había acumulado 143 tunes y una sola barra no dice si
- * son meses o años (pedido del dueño, #65). `sinRegistro` **no está aquí**: una
- * tune que nunca se ha tocado no es una tune de hace 60+ días.
+ * en 0 —hoy, ayer, anteayer— y el último es abierto.
+ *
+ * **`61–90` y `90+` se fusionaron en `61+`** (2026-12-03, #67): medidos los datos
+ * reales, el primero estaba a **0** y el segundo a **1** de 369. Dos tramos que no
+ * separan nada son dos columnas vacías. `sinRegistro` **no está aquí**: una tune
+ * que nunca se ha tocado no es una tune de hace 61+ días.
  */
 const OVERDUE_RANGES: readonly OverdueRange[] = [
   { key: '0-3', label: '0–3', upTo: 3 },
@@ -355,8 +346,7 @@ const OVERDUE_RANGES: readonly OverdueRange[] = [
   { key: '8-14', label: '8–14', upTo: 14 },
   { key: '15-30', label: '15–30', upTo: 30 },
   { key: '31-60', label: '31–60', upTo: 60 },
-  { key: '61-90', label: '61–90', upTo: 90 },
-  { key: '90+', label: '90+', upTo: Number.POSITIVE_INFINITY },
+  { key: '61+', label: '61+', upTo: Number.POSITIVE_INFINITY },
 ];
 
 /** Índice del tramo de una antigüedad en días (siempre ≥ 0). */
@@ -751,76 +741,6 @@ export function overdueDelta(
     }),
     enoughHistory: previousRecords.length > 0,
   };
-}
-
-/* ────────────────────────────────────────────────────────────────
- * Composición semanal
- * ──────────────────────────────────────────────────────────────── */
-
-/**
- * Reparto del repertorio por peldaño al cierre de cada una de las `weeks`
- * últimas semanas, de la más antigua a la que contiene hoy.
- *
- * El universo incluye **las aparcadas** (`status !== 'to_learn'`): ahí lo que se
- * mira es el reparto del repertorio entero por altura, y una aparcada conserva
- * su peldaño. El backlog no entra: nunca ha estado en la escalera.
- *
- * Cada semana se lee con el **último evento `status` hasta su domingo**. Los
- * `backfill` cuentan como estado en esa fecha y nunca como transición del día en
- * que se cargaron, así que las semanas anteriores al primer evento salen con
- * todo en `sinEstado` —que es la verdad de esta base: la escalera solo tiene
- * historia desde finales de octubre—. No se rellena hacia atrás con el estado de
- * hoy: una serie inventada hacia atrás se lee como historia y no lo es.
- *
- * `total` es el universo de hoy en todas las semanas, para que las columnas sean
- * comparables a simple vista; `sinEstado` es lo que de esa foto no se conocía.
- */
-export function compositionByWeek(
-  rows: readonly RepertoireRow[],
-  events: readonly InsightEvent[],
-  weeks: number,
-  nowMs: number,
-): WeekComposition[] {
-  const span = Number.isFinite(weeks) ? Math.floor(weeks) : 0;
-  if (span <= 0) return [];
-
-  const universe = rows.filter((row) => row.status !== 'to_learn');
-  const firstMonday = weekStartKey(nowMs);
-  const composition: WeekComposition[] = [];
-
-  for (let offset = span - 1; offset >= 0; offset -= 1) {
-    const startKey = shiftDayKey(firstMonday, -7 * offset);
-    const endKey = shiftDayKey(startKey, 6);
-    const state = statusMapAt(events, dayBoundaryAfter(endKey));
-
-    const byBand: Record<LadderStatus, number> = {
-      learning: 0,
-      shaky: 0,
-      playing_along: 0,
-      solo_ready: 0,
-      mastered: 0,
-    };
-    let sinEstado = 0;
-
-    for (const row of universe) {
-      const band = state.get(row.id);
-      if (!band) {
-        sinEstado += 1;
-        continue;
-      }
-      byBand[band] += 1;
-    }
-
-    composition.push({
-      key: startKey,
-      label: weekLabel(startKey),
-      total: universe.length,
-      byBand,
-      sinEstado,
-    });
-  }
-
-  return composition;
 }
 
 /* ────────────────────────────────────────────────────────────────

@@ -61,7 +61,6 @@ describe('StatStrip', () => {
       { value: '9', label: 'alive · 14 days' },
       { value: '3', label: 'day streak' },
       // 5 de 20 en rotación: la participación se compone aquí, no la inventa el modelo.
-      { value: '5', label: 'no record · 25.0%' },
     ]);
   });
 

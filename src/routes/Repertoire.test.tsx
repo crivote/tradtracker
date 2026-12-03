@@ -446,8 +446,10 @@ describe('home: la biblioteca (#29)', () => {
       return node as HTMLElement;
     });
 
-    // Cuatro cifras y el histograma, no una pantalla nueva en medio.
-    await waitFor(() => expect(panel.querySelectorAll('.insights-stats .stat')).toHaveLength(4));
+    // Tres cifras y el histograma, no una pantalla nueva en medio. La cuarta
+    // («sin registro») se retiró en #67: medía 0 y estaba duplicada en la
+    // cabecera del histograma.
+    await waitFor(() => expect(panel.querySelectorAll('.insights-stats .stat')).toHaveLength(3));
     expect(panel.querySelector('.insight-card--overdue')).toBeTruthy();
 
     // Va **después** de la cabecera y **antes** de la primera banda: las cartas no

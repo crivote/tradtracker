@@ -1,25 +1,24 @@
 import { Show } from 'solid-js';
 import type { OverdueHistogram } from '../../lib/insights';
 import type { StreakSummary } from '../../lib/practice-history';
-import { pctText, sharePct } from './format';
+import { pctText } from './format';
 
 /**
- * Las cuatro cifras de la home (#22, revisadas en #65), sin gráfica: qué se ha
- * pasado de su intervalo, qué sigue vivo, cuántos días seguidos se lleva y qué
- * no tiene registro todavía.
+ * Las tres cifras de la home (#22, #65, podadas en #67), sin gráfica: qué se ha
+ * pasado de su intervalo, qué sigue vivo y cuántos días seguidos se lleva.
  *
- * Tres reglas del corte, que no se re-deciden:
+ * Reglas del corte, que no se re-deciden:
  *
  *   · **Cada porcentaje dice su denominador.** El de vencidas es la parte que el
- *     lector no podía reconstruir —la tarjeta daba 68.9 % y el pie de la gráfica
- *     79.1 % de lo mismo—, así que aquí va escrito: «de las 286 con registro».
- *     Una cifra sin denominador no dice nada y con el denominador equivocado
- *     dice otra cosa.
- *   · **`no record` vive aquí y solo aquí**: la barra gris del histograma era la
- *     misma cifra repetida y desvirtuaba el eje de la gráfica.
- *   · **Las cifras no son enlaces**: no hay ruta por «sin registro» ni por
- *     «vivas», y una cifra que parece un botón y no lleva a ninguna parte es peor
- *     que un número quieto. El detalle está en el `title` de cada una.
+ *     lector no podía reconstruir, así que aquí va escrito: «de las 286 con
+ *     registro». Una cifra sin denominador no dice nada y con el denominador
+ *     equivocado dice otra cosa.
+ *   · **`no record` ya no tiene tarjeta** (#67): medía 0 y estaba repetido en la
+ *     cabecera del histograma («N with a record · M without»), que es donde se
+ *     lee. Dos sitios para la misma cifra son dos oportunidades de discrepar.
+ *   · **Las cifras no son enlaces**: no hay ruta por «vivas», y una cifra que
+ *     parece un botón y no lleva a ninguna parte es peor que un número quieto.
+ *     El detalle está en el `title` de cada una.
  */
 export default function StatStrip(props: {
   histogram: OverdueHistogram;
@@ -28,8 +27,6 @@ export default function StatStrip(props: {
   /** Racha actual, mejor y anterior. */
   streak: StreakSummary;
 }) {
-  /** Participación de «sin registro» sobre el universo en rotación. */
-  const noRecordPct = () => sharePct(props.histogram.sinRegistro, props.histogram.universe);
   /** Las que se pueden juzgar: el universo menos las que no tienen registro. */
   const judged = () => Math.max(0, props.histogram.universe - props.histogram.sinRegistro);
 
@@ -64,11 +61,6 @@ export default function StatStrip(props: {
               {' · '}last {props.streak.previous}
             </Show>
           </span>
-        </div>
-
-        <div class="stat" title="In rotation with no practice recorded">
-          <b>{props.histogram.sinRegistro}</b>
-          <small>no record · {pctText(noRecordPct())}</small>
         </div>
       </Show>
     </section>

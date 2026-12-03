@@ -184,7 +184,7 @@ describe('History', () => {
     expect(document.querySelector('.history-days')).toBeNull();
   });
 
-  it('el panel de estado va después de la lista de días, con las tres gráficas', async () => {
+  it('el panel de estado va después de la lista de días, con dos gráficas', async () => {
     // Marcas y filas reales para el panel: una tune con dos pasadas y su peldaño.
     mockedMarks.mockResolvedValue([
       { repertoireId: 'a', day: daysAgo(1), practicedAt: new Date(Date.now() - 86_400_000).toISOString() },
@@ -209,10 +209,10 @@ describe('History', () => {
       return node as HTMLElement;
     });
 
-    // Ritmo, composición y revisitas: tres tarjetas, ninguna con canvas vacío.
-    expect(panel.querySelectorAll('.insight-card')).toHaveLength(3);
+    // Ritmo y revisitas: dos tarjetas, ninguna con canvas vacío. La composición
+    // semanal se retiró en #67: llevaba tres semanas idéntica.
+    expect(panel.querySelectorAll('.insight-card')).toHaveLength(2);
     expect(panel.querySelector('.insight-card--pace')).toBeTruthy();
-    expect(panel.querySelector('.insight-card--composition')).toBeTruthy();
     expect(panel.querySelector('.insight-card--revisits')).toBeTruthy();
 
     // Y va **después** de los días, no antes: el diario manda.

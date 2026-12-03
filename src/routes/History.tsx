@@ -18,22 +18,13 @@ import { fetchRepertoire } from '../lib/repertoire';
 import type { RepertoireRow } from '../lib/repertoire-model';
 import { readPrefs } from '../lib/practice-storage';
 import { useTuneHref } from '../lib/tune-back';
-import {
-  compositionByWeek,
-  revisits,
-  type InsightEvent,
-  type InsightMark,
-} from '../lib/insights';
-import { fetchInsightEvents, fetchInsightMarks } from '../lib/insights-data';
-import {
-  aliveInRange,
-  ladderHistorySince,
-  paceSeries,
-} from '../lib/insights-view';
+import { revisits, type InsightMark } from '../lib/insights';
+import { fetchInsightMarks } from '../lib/insights-data';
+import { aliveInRange, paceSeries } from '../lib/insights-view';
+import { daysSinceDay } from '../lib/format';
 import PracticeChart from '../components/PracticeChart';
 import SessionAverages from '../components/SessionAverages';
 import PaceChart from '../components/insights/PaceChart';
-import CompositionChart from '../components/insights/CompositionChart';
 import RevisitsChart from '../components/insights/RevisitsChart';
 import './repertoire.css';
 import './history.css';
@@ -105,17 +96,14 @@ export default function History() {
   /**
    * El panel (#22) es otra lectura de las mismas marcas y se carga **una vez al
    * montar**: ni el rango ni el cambio de día lo vuelven a pedir. El rango elige
-   * la serie del ritmo —esa sí se recalcula en memoria— y no las otras dos, que
-   * son semanales por definición.
+   * la serie del ritmo —esa sí se recalcula en memoria— y no las revisitas, que
+   * se miden sobre toda la historia.
    *
-   * Las filas hacen falta aquí porque la composición y las revisitas comparan
-   * cada marca con el peldaño de su tune, y esta pantalla no las traía. Se piden
-   * en el mismo viaje que las marcas.
+   * Las filas hacen falta aquí porque las revisitas comparan cada marca con el
+   * peldaño de su tune. Desde #67 los eventos de escalera **ya no se piden**: la
+   * composición semanal se retiró y era su único consumidor.
    */
-  const COMPOSITION_WEEKS = 8;
-
   const [insightMarks, setInsightMarks] = createSignal<InsightMark[]>([]);
-  const [insightEvents, setInsightEvents] = createSignal<InsightEvent[]>([]);
   const [insightRows, setInsightRows] = createSignal<RepertoireRow[]>([]);
   const [insightsLoading, setInsightsLoading] = createSignal(true);
   const [insightsError, setInsightsError] = createSignal<string | null>(null);
@@ -124,13 +112,11 @@ export default function History() {
     setInsightsLoading(true);
     setInsightsError(null);
     try {
-      const [insightMarksResult, insightEventsResult, rows] = await Promise.all([
+      const [insightMarksResult, rows] = await Promise.all([
         fetchInsightMarks(),
-        fetchInsightEvents(),
         fetchRepertoire(),
       ]);
       setInsightMarks(insightMarksResult);
-      setInsightEvents(insightEventsResult);
       setInsightRows(rows);
     } catch {
       setInsightsError('Could not load the statistics.');
@@ -148,11 +134,22 @@ export default function History() {
 
   const pace = createMemo(() => paceSeries(insightMarks(), { nowMs: nowMs(), range: range() }));
   const alive = createMemo(() => aliveInRange(insightMarks(), nowMs(), 14));
-  const composition = createMemo(() =>
-    compositionByWeek(insightRows(), insightEvents(), COMPOSITION_WEEKS, nowMs())
-  );
   const revisitSummary = createMemo(() => revisits(insightMarks(), insightRows()));
-  const ladderSince = createMemo(() => ladderHistorySince(insightEvents()));
+
+  /**
+   * Rangos que la historia registrada puede sostener: el de 90 días solo aparece
+   * cuando hay 90 días de marcas. Pintaba 68 ceros de 90 (la escalera arranca el
+   * 15-nov) y una serie plana a cero no es información, es una promesa. El rango
+   * por defecto se ofrece siempre.
+   */
+  const availableRanges = createMemo(() => {
+    const marks = insightMarks();
+    const span = marks.length === 0
+      ? 0
+      : (daysSinceDay(marks.reduce((min, m) => (m.day < min ? m.day : min), marks[0].day), nowMs()) ?? 0) + 1;
+    const limit = Math.max(span, DEFAULT_HISTORY_RANGE);
+    return HISTORY_RANGES.filter((value) => value <= limit);
+  });
 
   const rangeLabel = (value: HistoryRange) => `${value} days`;
 
@@ -179,7 +176,7 @@ export default function History() {
 
         <div class="head-tools">
           <div class="history-range" role="group" aria-label="Range">
-            <For each={HISTORY_RANGES}>
+            <For each={availableRanges()}>
               {(value) => (
                 <button
                   type="button"
@@ -270,7 +267,6 @@ export default function History() {
                   dailyTarget={dailyTarget}
                   alive={alive()}
                 />
-                <CompositionChart weeks={composition()} ladderSince={ladderSince()} />
                 <RevisitsChart summary={revisitSummary()} />
               </section>
             </Show>

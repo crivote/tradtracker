@@ -35,8 +35,7 @@ const HISTOGRAM: Histogram = {
     { key: '8-14', label: '8–14', count: 2, pct: 13.3 },
     { key: '15-30', label: '15–30', count: 3, pct: 20 },
     { key: '31-60', label: '31–60', count: 2, pct: 13.3 },
-    { key: '61-90', label: '61–90', count: 1, pct: 6.7 },
-    { key: '90+', label: '90+', count: 0, pct: 0 },
+    { key: '61+', label: '61+', count: 1, pct: 6.7 },
   ],
   byBand: [
     { band: 'shaky', practiced: 4, overdue: 2, pct: 50 },
@@ -87,7 +86,7 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe('OverdueHistogram', () => {
-  it('pinta los siete tramos y ninguna barra de sin registro: esa cifra vive en la tarjeta', () => {
+  it('pinta los seis tramos y ninguna barra de sin registro: esa cifra vive en la tarjeta', () => {
     render(() => <OverdueHistogram histogram={HISTOGRAM} delta={DELTA} nowMs={NOW} />);
 
     // El canvas existe y lleva nombre accesible; el dibujo lo resuelve drawChart.
@@ -96,10 +95,10 @@ describe('OverdueHistogram', () => {
 
     const config = drawChartMock.mock.calls[0][1];
     expect(config.type).toBe('bar');
-    expect(config.data.labels).toEqual(['0–3', '4–7', '8–14', '15–30', '31–60', '61–90', '90+']);
+    expect(config.data.labels).toEqual(['0–3', '4–7', '8–14', '15–30', '31–60', '61+']);
 
     const dataset = datasetOf();
-    expect(dataset.data).toEqual([4, 3, 2, 3, 2, 1, 0]);
+    expect(dataset.data).toEqual([4, 3, 2, 3, 2, 1]);
     // Una sola tinta: no hay barra gris de dato ausente que separar del resto.
     expect(new Set(dataset.backgroundColor)).toEqual(new Set([INSIGHT_PALETTE.accent]));
   });
@@ -115,9 +114,8 @@ describe('OverdueHistogram', () => {
     render(() => <OverdueHistogram histogram={HISTOGRAM} delta={DELTA} nowMs={NOW} />);
 
     expect(tooltipLabel(0)).toBe('4 tunes · 26.7%');
+    // El último tramo, `61+`, contesta con su propia cifra.
     expect(tooltipLabel(5)).toBe('1 tune · 6.7%');
-    // Un tramo vacío también contesta, con su cero: no se calla el hueco.
-    expect(tooltipLabel(6)).toBe('0 tunes · 0.0%');
   });
 
   it('debajo va el delta en recuentos sobre el mismo censo, no un segundo porcentaje', () => {

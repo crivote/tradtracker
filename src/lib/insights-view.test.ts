@@ -8,7 +8,6 @@ import { describe, expect, it } from 'vitest';
 import type { InsightEvent, InsightMark } from './insights';
 import {
   aliveInRange,
-  ladderHistorySince,
   paceSeries,
   previousSundayLabel,
   streakFromMarks,
@@ -121,36 +120,3 @@ describe('previousSundayLabel', () => {
   });
 });
 
-describe('ladderHistorySince', () => {
-  it('toma el primer evento de estado, ignorando aparcadas e instantes ilegibles', () => {
-    const events: InsightEvent[] = [
-      {
-        repertoireId: 'a',
-        kind: 'shelved',
-        fromValue: null,
-        toValue: 'true',
-        at: '2026-10-01T09:00:00Z',
-        source: 'backfill',
-      },
-      {
-        repertoireId: 'a',
-        kind: 'status',
-        fromValue: null,
-        toValue: 'learning',
-        at: '2026-10-30T09:00:00Z',
-        source: 'backfill',
-      },
-      {
-        repertoireId: 'b',
-        kind: 'status',
-        fromValue: 'learning',
-        toValue: 'shaky',
-        at: 'not-a-date',
-        source: 'ui',
-      },
-    ];
-
-    expect(ladderHistorySince(events)).toBe('30 Oct');
-    expect(ladderHistorySince([])).toBeNull();
-  });
-});
