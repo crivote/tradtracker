@@ -6,7 +6,9 @@ import { PlayerDock } from './PlayerDock';
 import { PracticeMarkHost } from './PracticeMark';
 import { BrandMark } from './BrandMark';
 import AddTuneHost from './AddTuneHost';
+import LogSessionHost from './LogSessionHost';
 import { openAddTune } from '../lib/add-tune';
+import { openSessionLog } from '../lib/session-log';
 
 /**
  * Armazón de la app y guard de rutas (issue #6): sin sesión no se ve dato alguno,
@@ -91,6 +93,14 @@ export const Layout: ParentComponent = (props) => {
                   el armazón, así que su disparador no puede ser de la ruta. */}
               <button
                 type="button"
+                class="rounded border border-gray-600 px-3 py-1.5 text-gray-300 hover:border-amber-500 hover:text-amber-300"
+                title="What you played in front of people — with the place and how each tune went"
+                onClick={openSessionLog}
+              >
+                Log a session
+              </button>
+              <button
+                type="button"
                 class="rounded-full bg-[#8a3524] px-3 py-1.5 font-medium text-white hover:brightness-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300"
                 onClick={openAddTune}
               >
@@ -149,6 +159,7 @@ export const Layout: ParentComponent = (props) => {
       {/* El alta, una sola vez para toda la app (#65): el botón está en el menú
           principal y el cajón, aquí, para que ninguna pantalla lo duplique. */}
       <AddTuneHost />
+      <LogSessionHost />
     </div>
   );
 };

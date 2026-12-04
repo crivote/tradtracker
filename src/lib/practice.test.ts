@@ -118,6 +118,8 @@ vi.mock('./supabase', () => {
 import {
   fetchDayMarks,
   fetchPracticeNotes,
+  fetchSessionPlaces,
+  recordSession,
   logPractice,
   markPracticeDay,
   practiceRowsForDay,
@@ -456,5 +458,89 @@ describe('fetchPracticeNotes: las notas para leerlas en las tunes (#69)', () => 
     await expect(fetchPracticeNotes()).resolves.toEqual([
       { repertoireId: 'row-a', day: '2026-12-01', comment: 'ok' },
     ]);
+  });
+});
+
+describe('recordSession: la sesión con día, sitio y desenlace (#69)', () => {
+  it('escribe contexto de sesión, sitio, desenlace y nota, con el mediodía local', async () => {
+    h.upsertResult = { data: [{ id: 'p-1' }, { id: 'p-2' }], error: null };
+
+    const written = await recordSession({
+      day: '2026-11-28',
+      place: "  Ana's house  ",
+      tunes: [
+        { repertoireId: 'row-a', outcome: 'held', comment: '  ' },
+        { repertoireId: 'row-b', outcome: 'broke', comment: 'toqué en G en vez de en D' },
+      ],
+    });
+
+    expect(written).toBe(2);
+    const body = h.upsertBodies[0] as any[];
+    expect(body).toHaveLength(2);
+    expect(body[0]).toMatchObject({
+      repertoire_id: 'row-a',
+      day: '2026-11-28',
+      context: 'session',
+      place: "Ana's house",
+      outcome: 'held',
+      comment: null,
+    });
+    expect(body[1].outcome).toBe('broke');
+    expect(body[1].comment).toBe('toqué en G en vez de en D');
+    // Mediodía local del día elegido, no medianoche UTC.
+    expect(new Date(body[0].practiced_at).getHours()).toBe(12);
+    // No se pisa una marca personal del mismo día: `ignoreDuplicates`.
+    expect(h.upsertOptions[0]).toMatchObject({ ignoreDuplicates: true });
+  });
+
+  it('cuenta solo las filas que entraron, no las que se intentaron', async () => {
+    h.upsertResult = { data: [{ id: 'p-1' }], error: null };
+    const written = await recordSession({
+      day: '2026-11-28',
+      place: null,
+      tunes: [
+        { repertoireId: 'row-a', outcome: 'held', comment: null },
+        { repertoireId: 'row-b', outcome: 'held', comment: null },
+      ],
+    });
+    expect(written).toBe(1);
+    expect((h.upsertBodies[0] as any[])[0].place).toBeNull();
+  });
+
+  it('sin tunes no escribe nada y no llama a la base', async () => {
+    await expect(recordSession({ day: '2026-11-28', place: 'x', tunes: [] })).resolves.toBe(0);
+    expect(h.upsertBodies).toHaveLength(0);
+  });
+
+  it('un día ilegible se rechaza en voz alta', async () => {
+    await expect(
+      recordSession({
+        day: 'ayer',
+        place: null,
+        tunes: [{ repertoireId: 'row-a', outcome: 'held', comment: null }],
+      }),
+    ).rejects.toThrow(/YYYY-MM-DD/);
+  });
+});
+
+describe('fetchSessionPlaces: los sitios ya usados (#69)', () => {
+  it('deduplica sin distinguir mayúsculas, conserva el orden y no devuelve vacíos', async () => {
+    h.marksResult = {
+      data: [
+        { place: "Ana's house" },
+        { place: '  ' },
+        { place: "ana's HOUSE" },
+        { place: 'Tuesday session' },
+        { place: null },
+      ],
+      error: null,
+    };
+
+    await expect(fetchSessionPlaces()).resolves.toEqual(["Ana's house", 'Tuesday session']);
+  });
+
+  it('sin sitios devuelve una lista vacía', async () => {
+    h.marksResult = { data: null, error: null };
+    await expect(fetchSessionPlaces()).resolves.toEqual([]);
   });
 });

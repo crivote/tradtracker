@@ -338,3 +338,97 @@ export async function fetchPracticeNotes(repertoireId?: string): Promise<Practic
   }
   return notes;
 }
+
+/** Cómo fue una salida a público. `held` es lo normal; se marcan las excepciones. */
+export type SessionOutcome = 'held' | 'shaky' | 'broke';
+
+export const SESSION_OUTCOMES: readonly SessionOutcome[] = ['held', 'shaky', 'broke'];
+
+/** Una tune dentro de una sesión: su desenlace y la nota de ese día. */
+export interface SessionTune {
+  repertoireId: string;
+  /** `held` por defecto: lo normal es que aguante. */
+  outcome: SessionOutcome;
+  /** «no sabía arrancar», «toqué en G en vez de en D»: el dato que explica el fallo. */
+  comment: string | null;
+}
+
+export interface SessionEntry {
+  /** Día local `YYYY-MM-DD` en que se tocó. */
+  day: string;
+  /** Dónde: «Sesión de los martes», «casa de Ana». Opcional. */
+  place: string | null;
+  tunes: readonly SessionTune[];
+}
+
+/**
+ * Registra una **sesión**: lo que se tocó con gente delante, con su día, su sitio
+ * y el desenlace de cada tune (#69).
+ *
+ * No es un ensayo personal: `context = 'session'` deja claro que refresca y
+ * entrena la exposición, pero **no** cuenta como trabajo de pulido — el trigger
+ * mantiene `last_personal_day` solo con las marcas personales.
+ *
+ * El instante es el **mediodía local** del día elegido, la misma convención que
+ * la tanda pasada (`practiceRowsForDay`): el dueño recuerda el día, no la hora, y
+ * una medianoche UTC se leería como el día de al lado.
+ *
+ * `ignoreDuplicates`: si esa tune ya tiene marca ese día —un ensayo en casa por la
+ * mañana y la sesión por la noche— **no se pisa** la personal; la fila única por
+ * `(tune, día)` hace que solo quepa una y la personal es la que manda para pulir.
+ * La sesión de esa tune se pierde y el recuento devuelto lo dice con la verdad:
+ * son las filas que entraron, no las que se intentaron.
+ */
+export async function recordSession(entry: SessionEntry): Promise<number> {
+  const rows = practiceRowsForDay(entry.day, entry.tunes.map((tune) => tune.repertoireId));
+  if (rows.length === 0) return 0;
+
+  const byId = new Map(entry.tunes.map((tune) => [tune.repertoireId, tune]));
+  const place = normalizeComment(entry.place);
+
+  const body = rows.map((row) => {
+    const tune = byId.get(row.repertoire_id)!;
+    return {
+      ...row,
+      context: 'session' as const,
+      place,
+      outcome: tune.outcome,
+      comment: normalizeComment(tune.comment),
+    };
+  });
+
+  const { data, error } = await supabase
+    .from('pr_practice')
+    .upsert(body, { onConflict: PRACTICE_CONFLICT, ignoreDuplicates: true })
+    .select('id');
+
+  if (error) throw new Error(`Could not save the session: ${error.message}`);
+  return Array.isArray(data) ? data.length : 0;
+}
+
+/**
+ * Los sitios ya usados, el más reciente primero y sin repetir: alimenta el
+ * `datalist` del cajón para no teclear «casa de Ana» de tres maneras.
+ */
+export async function fetchSessionPlaces(): Promise<string[]> {
+  const { data, error } = await supabase
+    .from('pr_practice')
+    .select('place')
+    .not('place', 'is', null)
+    .order('day', { ascending: false });
+
+  if (error) throw new Error(`Could not load the places: ${error.message}`);
+
+  const seen = new Set<string>();
+  const places: string[] = [];
+  for (const row of Array.isArray(data) ? data : []) {
+    const value = (row as { place?: unknown })?.place;
+    if (typeof value !== 'string') continue;
+    const trimmed = value.trim();
+    if (trimmed === '' || seen.has(trimmed.toLowerCase())) continue;
+    seen.add(trimmed.toLowerCase());
+    places.push(trimmed);
+    if (places.length >= 12) break;
+  }
+  return places;
+}

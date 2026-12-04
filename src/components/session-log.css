@@ -1,0 +1,249 @@
+/**
+ * El cajón de la sesión (#69). Se pinta dentro del ámbito de papel (el host
+ * aporta las variables), así que usa `--ink`, `--line`, `--accent` y no toca la
+ * paleta oscura del detalle del tune.
+ */
+
+.repertoire-home .session-drawer {
+  width: min(560px, 100vw);
+}
+
+.repertoire-home .session-lead {
+  margin: 0 0 4px;
+  font-family: var(--sans);
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.repertoire-home .session-when {
+  display: grid;
+  grid-template-columns: 1fr 1.4fr;
+  gap: 12px;
+}
+
+@media (max-width: 520px) {
+  .repertoire-home .session-when {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Los campos de texto libre no los cubre `repertoire.css`, que solo vistió
+   `select`, `search` y `date` en el cajón del alta. */
+.repertoire-home .session-field input[type='text'] {
+  width: 100%;
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink);
+  background: #fffdf8;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 7px 9px;
+}
+
+.repertoire-home .session-field input[type='text']:focus,
+.repertoire-home .session-note:focus {
+  outline: 2px solid rgba(138, 53, 36, 0.35);
+  outline-offset: 1px;
+  border-color: var(--accent);
+}
+
+.repertoire-home .session-warn {
+  margin: 0 0 10px;
+  font-family: var(--sans);
+  font-size: 12px;
+  color: var(--accent);
+}
+
+.repertoire-home .session-search {
+  margin-top: 16px;
+}
+
+.repertoire-home .session-results {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.repertoire-home .session-result {
+  display: flex;
+  width: 100%;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  color: var(--ink);
+  background: #fffdf8;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+}
+
+.repertoire-home .session-result:hover,
+.repertoire-home .session-result:focus-visible {
+  background: rgba(138, 53, 36, 0.07);
+}
+
+.repertoire-home .session-results li:last-child .session-result {
+  border-bottom: 0;
+}
+
+.repertoire-home .session-result span {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.repertoire-home .session-empty {
+  margin: 18px 0 0;
+  font-family: var(--sans);
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.repertoire-home .session-list {
+  list-style: none;
+  margin: 16px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.repertoire-home .session-pick {
+  padding: 10px 11px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: rgba(255, 253, 248, 0.7);
+}
+
+.repertoire-home .session-pick__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.repertoire-home .session-pick__head b {
+  font-family: var(--display);
+  font-weight: 400;
+  font-size: 15px;
+}
+
+.repertoire-home .session-pick__remove {
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  color: var(--faint);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.repertoire-home .session-pick__remove:hover {
+  color: var(--accent);
+  border-color: var(--line);
+}
+
+.repertoire-home .session-outcomes {
+  display: inline-flex;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.repertoire-home .session-outcome {
+  font: inherit;
+  font-size: 11.5px;
+  padding: 4px 10px;
+  color: var(--muted);
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.repertoire-home .session-outcome.is-on {
+  color: #fff7f2;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.repertoire-home .session-note {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--ink);
+  background: #fffdf8;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 6px 9px;
+}
+
+.repertoire-home .session-notice {
+  margin: 14px 0 0;
+  padding: 8px 10px;
+  font-family: var(--sans);
+  font-size: 12px;
+  color: var(--muted);
+  border-left: 2px solid var(--line);
+  background: rgba(120, 104, 80, 0.06);
+}
+
+.repertoire-home .session-error {
+  margin: 14px 0 0;
+  font-family: var(--sans);
+  font-size: 12px;
+  color: var(--accent);
+}
+
+.repertoire-home .session-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--line);
+  background: var(--paper);
+}
+
+.repertoire-home .session-count {
+  margin-right: auto;
+  font-family: var(--sans);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.repertoire-home .session-cancel,
+.repertoire-home .session-save {
+  font: inherit;
+  font-size: 13px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.repertoire-home .session-cancel {
+  color: var(--muted);
+  background: none;
+  border: 1px solid var(--line);
+}
+
+.repertoire-home .session-save {
+  color: #fff7f2;
+  background: var(--accent);
+  border: 1px solid var(--accent);
+}
+
+.repertoire-home .session-save:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
