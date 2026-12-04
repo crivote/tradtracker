@@ -171,6 +171,11 @@ lleva herramientas: la búsqueda vive en el menú y no se duplica como puerta.
   en `last_practiced_day`, así que **avanza y también retrocede** al borrar una marca. `pr_recompute_last_practice(uuid)`
   queda para el desmarcado del cliente. `last_practiced_at` **ya no existe**. **En producción desde #56**: `main`
   sirve el bundle que escribe aquí y no nombra `pr_sessions`.
+  - **024 (#69) — el segundo eje.** `context` (`personal`|`session`, default `personal`), `place` (texto libre
+    con autocompletado) y `outcome` (`held`|`shaky`|`broke`, solo en sesiones: un check lo impide en las
+    personales). El trigger calcula **dos** fechas en la misma pasada: `last_practiced_day` (cualquier toque) y
+    `last_personal_day` (solo trabajo personal). Una sesión refresca y entrena exposición, **no** pule. Las filas
+    anteriores a la 024 quedaron `personal` sin desenlace: el mediodía exacto delata reconstrucción, no tipo.
 - **Etiquetas** (012): `pr_tag_facets`, `pr_tags` y `pr_user_tune_tags`, más `pr_tag_with_ancestors` para aplicar una
   faceta con sus hijos.
 - Trigger `pr_repertoire_touch_trg`: mueve `status_changed_at` cuando cambia `status` — y **no** al aparcar.
